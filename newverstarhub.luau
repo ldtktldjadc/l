@@ -1522,11 +1522,20 @@ local _starGame = setmetatable({}, {
 local STARHUB_URL = "https://raw.githubusercontent.com/STARLARP/StarHub-UI/main/StarHubUI.lua"
 local StarHubUI = nil
 do
+    local function _patchStarHubSource(src)
+        -- SearchInput で "(" や "[" を入力してもパターンエラーにならないよう plain search にする
+        src = src:gsub(
+            "string%.find%(item%.SearchText, q%)",
+            "string.find(item.SearchText, q, 1, true)"
+        )
+        return src
+    end
+
     local function _execStarHubSource(src)
         if type(src) ~= "string" or #src < 10000 or not src:find("CreateWindow", 1, true) then
             return nil
         end
-        local fn = loadstring(src)
+        local fn = loadstring(_patchStarHubSource(src))
         if not fn then return nil end
         if type(setfenv) == "function" then
             local origEnv = (type(getfenv) == "function" and getfenv(fn)) or (type(getgenv) == "function" and getgenv()) or _G
@@ -1561,6 +1570,11 @@ do
 end
 _G.STARHUB_LIBRARY_ONLY = nil
 if not StarHubUI then error("Failed to load StarHub-UI") end
+if StarHubUI.Icons then
+    -- 10709791882 (Zap) は Roblox 側で PrivateImage になり非表示になるため公開アイコン(lucide-wrench)へ差し替え
+    StarHubUI.Icons.Zap = "rbxassetid://10747383470"
+    StarHubUI.Icons.SoundMute = StarHubUI.Icons.Sound or "rbxassetid://10709810814"
+end
 
 local TweenService = _realGame:GetService("TweenService")
 local HttpService = _realGame:GetService("HttpService")
@@ -1596,21 +1610,6 @@ function Library:GiveSignal(conn)
         _ketyConns[#_ketyConns + 1] = conn
     end
     return conn
-end
-
-function Library:Notify(cfgOrText, duration)
-    if type(cfgOrText) == "table" then
-        pcall(function() StarHubUI:Notify(cfgOrText) end)
-    else
-        pcall(function()
-            StarHubUI:Notify({
-                Title = "KETY",
-                Content = tostring(cfgOrText or ""),
-                Duration = tonumber(duration) or 3.5,
-                Icon = StarHubUI.Icons and StarHubUI.Icons.Bell,
-            })
-        end)
-    end
 end
 
 function Library:UpdateColorsUsingRegistry()
@@ -1686,6 +1685,115 @@ local function _refreshThemeItems()
             table.remove(_themeRefreshers, i)
         end
     end
+end
+
+-- ========== STACKING STARHUB GLASS TOAST NOTIFICATIONS ==========
+local _toastContainer = nil
+local _activeToasts = {}
+
+local function _ensureToastContainer()
+    if _toastContainer and _toastContainer.Parent then return _toastContainer end
+    if not Library.ScreenGui then return nil end
+    local tc = Instance.new("Frame", Library.ScreenGui)
+    tc.Name = "KETY_ToastContainer"
+    tc.Size = UDim2.new(0, 320, 0.8, 0)
+    tc.Position = UDim2.new(0, 16, 0, 16)
+    tc.BackgroundTransparency = 1
+    tc.ZIndex = 4500
+    local lay = Instance.new("UIListLayout", tc)
+    lay.SortOrder = Enum.SortOrder.LayoutOrder
+    lay.Padding = UDim.new(0, 6)
+    _toastContainer = tc
+    return tc
+end
+
+function Library:Notify(cfgOrText, duration)
+    if type(cfgOrText) == "table" then
+        pcall(function() StarHubUI:Notify(cfgOrText) end)
+        return
+    end
+    local msg = tostring(cfgOrText or "")
+    local dur = tonumber(duration) or 3.5
+    pcall(function()
+        local tc = _ensureToastContainer()
+        if not tc then
+            StarHubUI:Notify({ Title = "KETY", Content = msg, Duration = dur })
+            return
+        end
+        while #_activeToasts >= 6 do
+            local oldest = table.remove(_activeToasts, 1)
+            if oldest and oldest.Parent then oldest:Destroy() end
+        end
+        local c = _getColors()
+        local card = Instance.new("Frame", tc)
+        card.Size = UDim2.new(1, 0, 0, 0)
+        card.AutomaticSize = Enum.AutomaticSize.Y
+        card.BackgroundColor3 = c.Background
+        card.BackgroundTransparency = 0.08
+        card.BorderSizePixel = 0
+        card.ZIndex = 4501
+        Instance.new("UICorner", card).CornerRadius = UDim.new(0, 10)
+        local st = Instance.new("UIStroke", card)
+        st.Color = c.Border
+        st.Thickness = 1
+
+        local accentBar = Instance.new("Frame", card)
+        accentBar.Size = UDim2.new(0, 3, 1, -10)
+        accentBar.Position = UDim2.new(0, 5, 0, 5)
+        accentBar.BackgroundColor3 = c.Accent
+        accentBar.BorderSizePixel = 0
+        accentBar.ZIndex = 4502
+        Instance.new("UICorner", accentBar).CornerRadius = UDim.new(1, 0)
+
+        local pad = Instance.new("UIPadding", card)
+        pad.PaddingLeft = UDim.new(0, 14)
+        pad.PaddingRight = UDim.new(0, 10)
+        pad.PaddingTop = UDim.new(0, 7)
+        pad.PaddingBottom = UDim.new(0, 7)
+
+        local lbl = Instance.new("TextLabel", card)
+        lbl.Size = UDim2.new(1, 0, 0, 0)
+        lbl.AutomaticSize = Enum.AutomaticSize.Y
+        lbl.BackgroundTransparency = 1
+        lbl.Font = Enum.Font.GothamMedium
+        lbl.TextSize = 11
+        lbl.TextColor3 = c.TextTitle
+        lbl.TextXAlignment = Enum.TextXAlignment.Left
+        lbl.TextWrapped = true
+        lbl.Text = msg
+        lbl.ZIndex = 4502
+
+        _activeToasts[#_activeToasts + 1] = card
+
+        local dismissed = false
+        local function _dismiss()
+            if dismissed then return end
+            dismissed = true
+            for i, t in ipairs(_activeToasts) do
+                if t == card then
+                    table.remove(_activeToasts, i)
+                    break
+                end
+            end
+            if card and card.Parent then
+                local tw = TweenService:Create(card, TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
+                    BackgroundTransparency = 1
+                })
+                TweenService:Create(lbl, TweenInfo.new(0.2), { TextTransparency = 1 }):Play()
+                TweenService:Create(accentBar, TweenInfo.new(0.2), { BackgroundTransparency = 1 }):Play()
+                TweenService:Create(st, TweenInfo.new(0.2), { Transparency = 1 }):Play()
+                tw.Completed:Connect(function()
+                    if card and card.Parent then card:Destroy() end
+                end)
+                tw:Play()
+                task.delay(0.25, function()
+                    if card and card.Parent then card:Destroy() end
+                end)
+            end
+        end
+
+        task.delay(dur, _dismiss)
+    end)
 end
 
 local function _playStarSound(kind)
@@ -2183,7 +2291,7 @@ local function _attachKeyPicker(parentObj, Idx, Info)
             end
         end
         KeyPicker:Display()
-        KeyPicker:_UpdateKeybindListOnly()
+        KeyPicker:Update()
     end
 
     PickBtn.InputBegan:Connect(function(Input)
@@ -2774,7 +2882,20 @@ local function _makeContainerWrapper(starBox, starWin, depParentFrame)
             fn = arg2 or function() end
             tooltip = ""
         end
-        local row = starBox:AddActionRow(text, tooltip, StarHubUI.Icons and StarHubUI.Icons.Zap, function()
+        local icon = StarHubUI.Icons and StarHubUI.Icons.Zap
+        local low = string.lower(text)
+        if StarHubUI.Icons then
+            if low:find("refresh", 1, true) or low:find("re%-apply") or low:find("update", 1, true) then
+                icon = StarHubUI.Icons.Refresh
+            elseif low:find("copy", 1, true) or low:find("discord", 1, true) then
+                icon = StarHubUI.Icons.Copy
+            elseif low:find("save", 1, true) or low:find("create", 1, true) or low:find("autoload", 1, true) then
+                icon = StarHubUI.Icons.Save
+            elseif low:find("delete", 1, true) or low:find("reset", 1, true) then
+                icon = StarHubUI.Icons.Skull
+            end
+        end
+        local row = starBox:AddActionRow(text, tooltip, icon, function()
             Library:SafeCallback(fn)
         end)
         _reparentIfDep(row)
@@ -2902,16 +3023,44 @@ function Library:CreateWindow(cfg)
         SubTitle = cfg.SubTitle or "StarHub Edition",
         Size = UDim2.new(0, 720, 0, 485),
         ToggleKey = cfg.ToggleKey or Enum.KeyCode.RightControl,
+        Logo = cfg.Logo or getgenv().KETY_LOGO or (StarHubUI.Icons and StarHubUI.Icons.Logo) or "rbxassetid://10709819149",
     })
     _StarWindow = StarWindow
     Library.ScreenGui = StarWindow.ScreenGui
+
+    -- ロゴ非表示（getgenv().KETY_LOGO 指定時のみ表示）
+    if not getgenv().KETY_LOGO and not cfg.Logo then
+        pcall(function()
+            local mw = StarWindow.MainWindow
+            local body = mw and mw:FindFirstChild("BodyContainer")
+            local sidebar = body and body:FindFirstChild("Sidebar")
+            if sidebar then
+                local navScroll = sidebar:FindFirstChild("NavScroll")
+                for _, ch in ipairs(sidebar:GetChildren()) do
+                    if ch:IsA("Frame") and ch.Size and ch.Size.Y and ch.Size.Y.Offset == 94 then
+                        ch.Visible = false
+                    elseif ch:IsA("Frame") and ch.Size and ch.Size.Y and ch.Size.Y.Offset == 28 then
+                        ch.Position = UDim2.new(0, 8, 0, 10)
+                    end
+                end
+                if navScroll then
+                    navScroll.Position = UDim2.new(0, 4, 0, 46)
+                    navScroll.Size = UDim2.new(1, -8, 1, -52)
+                end
+            end
+            local fl = StarWindow.FloatingSquircle
+            if fl then
+                local ml = fl:FindFirstChild("MainLogo")
+                local is = fl:FindFirstChild("IconShadow")
+                if ml then ml.Visible = false end
+                if is then is.Visible = false end
+            end
+        end)
+    end
     if StarWindow.ScreenGui then
         StarWindow.ScreenGui.Destroying:Connect(function()
-            Library.Unloaded = true
-            if getgenv()._KETY_StarHubConns then
-                for _, c in ipairs(getgenv()._KETY_StarHubConns) do
-                    pcall(function() c:Disconnect() end)
-                end
+            if not Library.Unloaded then
+                Library:Unload()
             end
         end)
     end
@@ -9617,14 +9766,17 @@ local function attachDmgNotif(p)
     end)
 end
 
+local _dmgCharConns = {}
 local function refreshDmgConnections()
     for _, p in pairs(Players:GetPlayers()) do
         if p ~= lp then
             attachDmgNotif(p)
-            p.CharacterAdded:Connect(function()
-                task.wait(0.5)
-                attachDmgNotif(p)
-            end)
+            if not _dmgCharConns[p] then
+                _dmgCharConns[p] = p.CharacterAdded:Connect(function()
+                    task.wait(0.5)
+                    if dmgNotifEnabled then attachDmgNotif(p) end
+                end)
+            end
         end
     end
 end
@@ -9639,6 +9791,10 @@ Players.PlayerRemoving:Connect(function(p)
     if _dmgConnections[p] then
         pcall(function() _dmgConnections[p]:Disconnect() end)
         _dmgConnections[p] = nil
+    end
+    if _dmgCharConns[p] then
+        pcall(function() _dmgCharConns[p]:Disconnect() end)
+        _dmgCharConns[p] = nil
     end
 end)
 
