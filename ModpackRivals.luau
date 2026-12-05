@@ -58,6 +58,14 @@ getgenv().DeviceSpoofValue = "Touch"
 getgenv()._LastPendingControls = nil
 
 -- 単一の __namecall ディスパッチャ（再実行時は既存チェーンをクリアして最新フックに差し替え）
+if getgenv()._KETY_OrigEncodeCamRot and getgenv()._KETY_LastUtilRef then
+    pcall(function() getgenv()._KETY_LastUtilRef.EncodeCameraRotation = getgenv()._KETY_OrigEncodeCamRot end)
+end
+if getgenv()._KETY_OrigKnifeStartAiming and getgenv()._KETY_LastKnifeRef then
+    pcall(function() getgenv()._KETY_LastKnifeRef.StartAiming = getgenv()._KETY_OrigKnifeStartAiming end)
+end
+getgenv()._ragebotUtilHooked = false
+getgenv().KnifeHooked_RageBot = false
 if type(getgenv()._KETY_NCChains) == "table" then
     table.clear(getgenv()._KETY_NCChains)
     getgenv()._SetControlsHooked = false
@@ -79,14 +87,24 @@ if not getgenv()._KETY_NCChains and hookmetamethod and newcclosure then
     getgenv()._KETY_Cleanup = function()
         pcall(function() hookmetamethod(game, "__namecall", realOld) end)
         pcall(function() table.clear(chains) end)
+        if getgenv()._KETY_OrigEncodeCamRot and getgenv()._KETY_LastUtilRef then
+            pcall(function() getgenv()._KETY_LastUtilRef.EncodeCameraRotation = getgenv()._KETY_OrigEncodeCamRot end)
+        end
+        if getgenv()._KETY_OrigKnifeStartAiming and getgenv()._KETY_LastKnifeRef then
+            pcall(function() getgenv()._KETY_LastKnifeRef.StartAiming = getgenv()._KETY_OrigKnifeStartAiming end)
+        end
         getgenv()._KETY_NCChains = nil
         getgenv()._SetControlsHooked = false
         getgenv()._SilentNCHooked = false
         getgenv()._ragebotCamHooked = false
+        getgenv()._ragebotUtilHooked = false
+        getgenv().KnifeHooked_RageBot = false
         getgenv()._antiAimHooked = false
         getgenv().OOBHookExecuted = false
         getgenv().ModpackLoaded = false
+        getgenv()._KETY_KnifeTargetYaw = nil
         getgenv()._KETY_GenN = (getgenv()._KETY_GenN or 0) + 1
+        pcall(function() _RealRunService:UnbindFromRenderStep("__restore") end)
         if getgenv()._KETY_Conns then
             for _, c in ipairs(getgenv()._KETY_Conns) do pcall(function() c:Disconnect() end) end
         end
@@ -6294,6 +6312,7 @@ do
 
     local currentTargetPart = nil
     local currentDesyncCF = nil
+    local currentTargetDesyncCF = nil
     local currentTargetPitch, currentTargetYaw, currentTargetRoll = nil, nil, nil
 
     -- ========== ON-SCREEN ATTACK BUTTON ==========
@@ -6810,6 +6829,33 @@ do
         local MechanicsController = nil
         local KnifeModule = nil
 
+        local BuildShotPayload
+        local function installKnifeHook()
+            if KnifeModule and not getgenv().KnifeHooked_RageBot then
+                getgenv().KnifeHooked_RageBot = true
+                if not getgenv()._KETY_OrigKnifeStartAiming then
+                    getgenv()._KETY_OrigKnifeStartAiming = KnifeModule.StartAiming
+                end
+                getgenv()._KETY_LastKnifeRef = KnifeModule
+                local old_knife = getgenv()._KETY_OrigKnifeStartAiming
+                KnifeModule.StartAiming = function(self, ...)
+                    if getgenv()._KETY_GenN ~= _KETY_Gen then
+                        return old_knife(self, ...)
+                    end
+                    local originCF = currentTargetDesyncCF
+                    if getgenv().Config and getgenv().Config.Enabled and getgenv().Config.WeaponSlot == "Knife" and currentTargetPart and originCF then
+                        local results = {old_knife(self, ...)}
+                        if results[1] == true and results[2] == "StartAiming" then
+                            results[3] = BuildShotPayload(originCF.Position, currentTargetPart.Position, currentTargetPart)
+                            return unpack(results)
+                        end
+                        return unpack(results)
+                    end
+                    return old_knife(self, ...)
+                end
+            end
+        end
+
         task.spawn(function()
             pcall(function()
                 local ps = lplr:WaitForChild("PlayerScripts", 5)
@@ -6826,7 +6872,10 @@ do
                     local modules = ps:WaitForChild("Modules", 5)
                     local items = modules and modules:WaitForChild("Items", 5)
                     local km = items and items:WaitForChild("Knife", 5)
-                    if km then KnifeModule = require(km) end
+                    if km then
+                        KnifeModule = require(km)
+                        installKnifeHook()
+                    end
                 end
             end)
         end)
@@ -6854,12 +6903,26 @@ do
 
         if util and not getgenv()._ragebotUtilHooked then
             getgenv()._ragebotUtilHooked = true
-            local oldEncode = util.EncodeCameraRotation
-            util.EncodeCameraRotation = function(self, rot)
-                if getgenv().Config and getgenv().Config.Enabled and getgenv().Config.WeaponSlot == "Knife" and currentTargetYaw and typeof(rot) == "Vector2" then
-                    rot = Vector2.new(currentTargetPitch or 0, currentTargetYaw)
+            if not getgenv()._KETY_OrigEncodeCamRot then
+                getgenv()._KETY_OrigEncodeCamRot = util.EncodeCameraRotation
+            end
+            getgenv()._KETY_LastUtilRef = util
+            local oldEncode = getgenv()._KETY_OrigEncodeCamRot
+            util.EncodeCameraRotation = function(self, rot, ...)
+                if getgenv()._KETY_GenN ~= _KETY_Gen then
+                    return oldEncode(self, rot, ...)
                 end
-                return oldEncode(self, rot)
+                if getgenv().Config and getgenv().Config.Enabled and getgenv().Config.WeaponSlot == "Knife" and currentTargetYaw then
+                    local targetRot = Vector2.new(currentTargetPitch or 0, currentTargetYaw)
+                    if typeof(rot) == "Vector2" then
+                        rot = targetRot
+                    elseif typeof(self) == "Vector2" then
+                        self = targetRot
+                    elseif type(rot) == "number" then
+                        return oldEncode(self, currentTargetPitch or 0, currentTargetYaw, ...)
+                    end
+                end
+                return oldEncode(self, rot, ...)
             end
         end
 
@@ -6899,17 +6962,12 @@ do
             end)
         end
 
-        local function BuildShotPayload(origin, target, part)
+        BuildShotPayload = function(origin, target, part)
             local isKnifeMode = getgenv().Config and getgenv().Config.WeaponSlot == "Knife" and currentTargetYaw
             local cf = isKnifeMode
                 and (CFrame.new(origin) * CFrame.fromOrientation(currentTargetPitch or 0, currentTargetYaw, currentTargetRoll or 0))
                 or CFrame.new(origin, target)
             local aim_cf = util:EncodeCFrame(cf)
-            if isKnifeMode and type(aim_cf) == "table" then
-                aim_cf[utf8.char(3)] = currentTargetPitch or 0
-                aim_cf[utf8.char(4)] = currentTargetYaw
-                aim_cf[utf8.char(5)] = currentTargetRoll or 0
-            end
             return {
                 [utf8.char(0)] = aim_cf,
                 [utf8.char(1)] = aim_cf,
@@ -6918,21 +6976,7 @@ do
             }
         end
 
-        if KnifeModule and not getgenv().KnifeHooked_RageBot then
-            getgenv().KnifeHooked_RageBot = true
-            local old_knife = KnifeModule.StartAiming
-            KnifeModule.StartAiming = function(self, ...)
-                if getgenv().Config.WeaponSlot == "Knife" and currentTargetPart and currentDesyncCF then
-                    local results = {old_knife(self, ...)}
-                    if results[1] == true and results[2] == "StartAiming" then
-                        results[3] = BuildShotPayload(currentDesyncCF.Position, currentTargetPart.Position, currentTargetPart)
-                        return unpack(results)
-                    end
-                    return unpack(results)
-                end
-                return old_knife(self, ...)
-            end
-        end
+        installKnifeHook()
 
         task.spawn(function()
             while getgenv()._KETY_GenN == _KETY_Gen do
@@ -7012,6 +7056,7 @@ do
         local knifePhaseUntil = 0
         local knifeInTp = false
         local knifeAimingForced = false
+        local lastKnifeCamSent = 0
         local DeflectingPlayers = getgenv().DeflectingPlayers or {}
         local function isPlayerParrying(player)
             if not player then return false end
@@ -7211,7 +7256,12 @@ do
             return cf
         end
 
-        runS.Heartbeat:Connect(function()
+        local _rbConn
+        _rbConn = runS.Heartbeat:Connect(function()
+            if getgenv()._KETY_GenN ~= _KETY_Gen then
+                pcall(function() _rbConn:Disconnect() end)
+                return
+            end
             if not getgenv().Config.Enabled then
                 if knifeAimingForced and MechanicsController then
                     pcall(function() MechanicsController:EquippedItemInput("FinishAiming") end)
@@ -7219,6 +7269,9 @@ do
                 knifeAimingForced = false
                 knifePhaseUntil = 0
                 knifeInTp = false
+                currentTargetDesyncCF = nil
+                currentTargetPart = nil
+                currentTargetPitch, currentTargetYaw, currentTargetRoll = nil, nil, nil
                 if kiciaActive then
                     kiciaReset(lplr.Character and lplr.Character:FindFirstChild("HumanoidRootPart"))
                 end
@@ -7249,6 +7302,8 @@ do
                 end
                 if not myTeam then
                     currentTargetPitch, currentTargetYaw, currentTargetRoll = nil, nil, nil
+                    currentTargetDesyncCF = nil
+                    currentTargetPart = nil
                     getgenv()._KETY_KnifeTargetYaw = nil
                     kiciaReset(myRoot)
                     return
@@ -7329,11 +7384,16 @@ do
             end
 
             local inKnifeTpWindow = false
+            local kNow = os.clock()
             if isKnife then
                 if canTarget then
-                    if now >= knifePhaseUntil then
+                    if knifePhaseUntil == 0 then
+                        knifeInTp = true
+                        knifePhaseUntil = kNow + 0.01
+                    elseif (kNow + 1e-6) >= knifePhaseUntil then
                         knifeInTp = not knifeInTp
-                        knifePhaseUntil = now + 0.01
+                        local nextUntil = knifePhaseUntil + 0.01
+                        knifePhaseUntil = (nextUntil > kNow) and nextUntil or (kNow + 0.01)
                     end
                     inKnifeTpWindow = knifeInTp
                 else
@@ -7346,23 +7406,41 @@ do
 
             local desyncCF
             local kiciaTarget = nil
+            local targetOrientCF = nil
             if canTarget then
                 local baseCFrame = targetRoot.CFrame
                 local p, y, r = baseCFrame:ToOrientation()
+                if math.abs(p) < 0.001 then
+                    local tHead = targetPlayer and targetPlayer.Character and targetPlayer.Character:FindFirstChild("Head")
+                    if tHead and tHead:IsA("BasePart") then
+                        local hp, _, hr = tHead.CFrame:ToOrientation()
+                        p = hp
+                        if math.abs(r) < 0.001 then r = hr end
+                    end
+                end
                 currentTargetPitch, currentTargetYaw, currentTargetRoll = p, y, r
+                targetOrientCF = CFrame.fromOrientation(p, y, r)
                 currentTargetPart = targetPart
                 getgenv()._KETY_KnifeTargetYaw = isKnife and y or nil
+                if isKnife and camRemote and util and (kNow - lastKnifeCamSent >= 0.01) then
+                    lastKnifeCamSent = kNow
+                    pcall(function()
+                        local enc = util:EncodeCameraRotation(Vector2.new(p, y))
+                        if enc then camRemote:FireServer(enc, nil) end
+                    end)
+                end
             end
 
             if shouldTpToTarget then
                 local baseCFrame = targetRoot.CFrame
+                local orientCF = targetOrientCF or (baseCFrame - baseCFrame.Position)
                 if isKicia then
                     -- Kicia: 接着パーツへ NoDelaySnap 方式でスナップ（オフセット無し）
                     local kiciaPart = resolveKiciaAttachPart(targetPlayer.Character)
                     if kiciaPart then
                         local attachPos = kiciaPart.Position + Vector3.new(0, -0.7, 0.05)
                         if curSlot == "Knife" then
-                            desyncCF = CFrame.new(attachPos) * (baseCFrame - baseCFrame.Position)
+                            desyncCF = CFrame.new(attachPos) * orientCF
                         elseif (attachPos - targetPart.Position).Magnitude > 0.001 then
                             desyncCF = CFrame.lookAt(attachPos, targetPart.Position)
                         else
@@ -7386,12 +7464,7 @@ do
 
                 local desyncPos = (baseCFrame * CFrame.new(ox, oy, oz)).Position
                 if curSlot == "Knife" then
-                    local lookTarget = Vector3.new(targetPart.Position.X, desyncPos.Y, targetPart.Position.Z)
-                    if (desyncPos - lookTarget).Magnitude > 0.001 then
-                        desyncCF = CFrame.new(desyncPos) * (baseCFrame - baseCFrame.Position)
-                    else
-                        desyncCF = CFrame.new(desyncPos) * (baseCFrame - baseCFrame.Position)
-                    end
+                    desyncCF = CFrame.new(desyncPos) * orientCF
                 else
                     if (desyncPos - targetPart.Position).Magnitude > 0.001 then
                         desyncCF = CFrame.lookAt(desyncPos, targetPart.Position)
@@ -7400,10 +7473,12 @@ do
                     end
                 end
                 end
+                currentTargetDesyncCF = desyncCF
             else
                 if not (isKnife and canTarget) then
                     currentTargetPitch, currentTargetYaw, currentTargetRoll = nil, nil, nil
                     currentTargetPart = nil
+                    currentTargetDesyncCF = nil
                     getgenv()._KETY_KnifeTargetYaw = nil
                 end
                 kiciaReset(myRoot)
@@ -7482,7 +7557,7 @@ do
                 pcall(function() runS:UnbindFromRenderStep("__restore") end)
             end)
 
-            if isKnife and item ~= nil and MechanicsController then
+            if isKnife and shouldTpToTarget and item ~= nil and MechanicsController then
                 pcall(function()
                     MechanicsController:EquippedItemInput("StartAiming")
                 end)
@@ -7493,11 +7568,6 @@ do
                 if not canTarget then
                     lastTarget = nil
                     tpStartTime = 0
-                end
-                if (not isKnife) and MechanicsController and getgenv().Config.WeaponSlot == "Knife" then
-                    pcall(function()
-                        MechanicsController:EquippedItemInput("FinishAiming")
-                    end)
                 end
                 return
             end
@@ -7531,11 +7601,6 @@ do
             local targetPos = targetPart.Position
             local aimCF    = (isKnife and currentTargetYaw) and (CFrame.new(originPos) * CFrame.fromOrientation(currentTargetPitch or 0, currentTargetYaw, currentTargetRoll or 0)) or CFrame.lookAt(originPos, targetPos)
             local encodedAimCF = util:EncodeCFrame(aimCF)
-            if isKnife and currentTargetYaw and type(encodedAimCF) == "table" then
-                encodedAimCF[utf8.char(3)] = currentTargetPitch or 0
-                encodedAimCF[utf8.char(4)] = currentTargetYaw
-                encodedAimCF[utf8.char(5)] = currentTargetRoll or 0
-            end
             local randomOffset = Vector3.new(
                 (math.random() - 0.5) * 0.1,
                 (math.random() - 0.5) * 0.1,
@@ -7572,6 +7637,7 @@ do
                 nil
             )
         end)
+        if _ketyConns then table.insert(_ketyConns, _rbConn) end
     end)
 
     -- ===== FFA =====
