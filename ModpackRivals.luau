@@ -6902,6 +6902,16 @@ do
             end)
         end)
 
+        local function encodeUnclampedDeg(pitchDeg, yawDeg)
+            pitchDeg = pitchDeg % 360
+            yawDeg = yawDeg % 360
+            local pVal = math.floor(math.rad(pitchDeg) / (2 * math.pi) * 256 + 0.5) % 256
+            local yVal = math.floor(math.rad(yawDeg) / (2 * math.pi) * 256 + 0.5) % 256
+            pVal = math.clamp(pVal, 0, 1114111)
+            yVal = math.clamp(yVal, 0, 1114111)
+            return utf8.char(pVal) .. utf8.char(yVal)
+        end
+
         if util and not getgenv()._ragebotUtilHooked then
             getgenv()._ragebotUtilHooked = true
             if not getgenv()._KETY_OrigEncodeCamRot then
@@ -6913,27 +6923,31 @@ do
                 if getgenv()._KETY_GenN ~= _KETY_Gen then
                     return oldEncode(self, rot, ...)
                 end
-                if getgenv().Config and getgenv().Config.Enabled and getgenv().Config.WeaponSlot == "Knife" and currentTargetYaw then
-                    if typeof(rot) == "Vector2" then
-                        rot = Vector2.new(rot.X, currentTargetYaw)
-                    elseif typeof(self) == "Vector2" then
-                        self = Vector2.new(self.X, currentTargetYaw)
-                    elseif type(rot) == "number" then
-                        return oldEncode(self, rot, currentTargetYaw, ...)
+                local cfg = getgenv().Config
+                if cfg and cfg.Enabled then
+                    if cfg.WeaponSlot == "Knife" and currentTargetYaw then
+                        if typeof(rot) == "Vector2" then
+                            rot = Vector2.new(rot.X, currentTargetYaw)
+                        elseif typeof(self) == "Vector2" then
+                            self = Vector2.new(self.X, currentTargetYaw)
+                        elseif type(rot) == "number" then
+                            return oldEncode(self, rot, currentTargetYaw, ...)
+                        end
+                    elseif cfg.WeaponSlot ~= "Knife" and getgenv()._KETY_RageCamOverride then
+                        local ov = getgenv()._KETY_RageCamOverride
+                        local pRad = ov.pitchRad or math.rad(ov.pitchDeg)
+                        local yRad = ov.yawRad or math.rad(ov.yawDeg)
+                        if typeof(rot) == "Vector2" then
+                            rot = Vector2.new(pRad, yRad)
+                        elseif typeof(self) == "Vector2" then
+                            self = Vector2.new(pRad, yRad)
+                        elseif type(rot) == "number" then
+                            return oldEncode(self, pRad, yRad, ...)
+                        end
                     end
                 end
                 return oldEncode(self, rot, ...)
             end
-        end
-
-        local function encodeUnclampedDeg(pitchDeg, yawDeg)
-            pitchDeg = pitchDeg % 360
-            yawDeg = yawDeg % 360
-            local pVal = math.floor(math.rad(pitchDeg) / (2 * math.pi) * 256 + 0.5)
-            local yVal = math.floor(math.rad(yawDeg) / (2 * math.pi) * 256 + 0.5) % 256
-            pVal = math.clamp(pVal, 0, 1114111)
-            yVal = math.clamp(yVal, 0, 1114111)
-            return utf8.char(pVal) .. utf8.char(yVal)
         end
 
         if not getgenv()._ragebotCamHooked and getgenv().KETY_HookNamecall then
@@ -7514,7 +7528,11 @@ do
             local oldRotVel = myRoot.RotVelocity
             if (not isKnife) and shouldTpToTarget and targetPart then
                 local dx = targetPart.Position.X - desyncCF.Position.X
+                local dy = targetPart.Position.Y - desyncCF.Position.Y
                 local dz = targetPart.Position.Z - desyncCF.Position.Z
+                local dist3 = math.sqrt(dx * dx + dy * dy + dz * dz)
+                local pitchTowardRad = (dist3 >= 0.001) and math.asin(math.clamp(dy / dist3, -1, 1)) or 0
+                local pitchTowardDeg = math.deg(pitchTowardRad) % 360
                 local yawToward
                 if dx * dx + dz * dz >= 0.0001 then
                     yawToward = math.atan2(-dx, -dz)
@@ -7527,14 +7545,21 @@ do
                         yawToward = select(2, targetRoot.CFrame:ToOrientation())
                     end
                 end
-                local yawAwayDeg = math.deg((yawToward + math.pi) % (2 * math.pi))
-                getgenv()._KETY_RageCamOverride = { pitchDeg = 179, yawDeg = yawAwayDeg }
+                local yawAwayRad = (yawToward + math.pi) % (2 * math.pi)
+                local yawAwayDeg = math.deg(yawAwayRad)
+                getgenv()._KETY_RageCamOverride = {
+                    pitchDeg = pitchTowardDeg,
+                    yawDeg = yawAwayDeg,
+                    pitchRad = pitchTowardRad,
+                    yawRad = yawAwayRad,
+                }
                 if camRemote and (os.clock() - lastNonKnifeCamSent >= 0.02) then
                     lastNonKnifeCamSent = os.clock()
-                    pcall(function() camRemote:FireServer(encodeUnclampedDeg(179, yawAwayDeg), nil) end)
+                    pcall(function() camRemote:FireServer(encodeUnclampedDeg(pitchTowardDeg, yawAwayDeg), nil) end)
                 end
             else
                 getgenv()._KETY_RageCamOverride = nil
+                lastNonKnifeCamSent = 0
             end
             myRoot.CFrame = desyncCF
             if ffaPickup then getgenv().FFA.Move(desyncCF.Position) end
@@ -7774,6 +7799,13 @@ do
         return utf8.char(pVal) .. utf8.char(yVal)
     end
 
+    local function isRageCamOverriding()
+        return getgenv().Config and getgenv().Config.Enabled and (
+            (getgenv().Config.WeaponSlot == "Knife" and getgenv()._KETY_KnifeTargetYaw)
+            or (getgenv().Config.WeaponSlot ~= "Knife" and getgenv()._KETY_RageCamOverride)
+        )
+    end
+
     local function triggerGlitchPitch()
         if glitchTask then
             pcall(task.cancel, glitchTask)
@@ -7782,19 +7814,19 @@ do
         glitchTask = task.spawn(function()
             glitchPitchVal = 0
             pitchOverride = 0
-            if aaEnabled and camRemote then
+            if aaEnabled and camRemote and not isRageCamOverriding() then
                 pcall(function() camRemote:FireServer(encodeUnclamped(0, yawOverride), nil) end)
             end
             task.wait(0.2)
             glitchPitchVal = 74568
             pitchOverride = 74568
-            if aaEnabled and camRemote then
+            if aaEnabled and camRemote and not isRageCamOverriding() then
                 pcall(function() camRemote:FireServer(encodeUnclamped(74568, yawOverride), nil) end)
             end
             task.wait(0.1)
             glitchPitchVal = 99999
             pitchOverride = 99999
-            if aaEnabled and camRemote then
+            if aaEnabled and camRemote and not isRageCamOverriding() then
                 pcall(function() camRemote:FireServer(encodeUnclamped(99999, yawOverride), nil) end)
             end
             glitchTask = nil
@@ -7879,10 +7911,7 @@ do
     if not getgenv()._antiAimHooked and getgenv().KETY_HookNamecall then
         getgenv().KETY_HookNamecall({"FireServer"}, function(oldNamecall)
             return function(self, ...)
-                local isRageKnife = getgenv().Config and getgenv().Config.Enabled and (
-                    (getgenv().Config.WeaponSlot == "Knife" and getgenv()._KETY_KnifeTargetYaw)
-                    or (getgenv().Config.WeaponSlot ~= "Knife" and getgenv()._KETY_RageCamOverride)
-                )
+                local isRageKnife = isRageCamOverriding()
                 if aaEnabled and not isRageKnife and camRemote ~= nil and self == camRemote and not checkcaller() then
                     local encoded = encodeUnclamped(pitchOverride, yawOverride)
                     return oldNamecall(self, encoded, nil)
@@ -7923,10 +7952,7 @@ do
             toggleVal = (toggleVal == 4999) and 0 or 4999
             if pitchMode == "Random" then pitchOverride = math.random(0, 360) end
             if yawMode == "Random" then yawOverride = math.random(0, 360) end
-            local isRageKnife = getgenv().Config and getgenv().Config.Enabled and (
-                (getgenv().Config.WeaponSlot == "Knife" and getgenv()._KETY_KnifeTargetYaw)
-                or (getgenv().Config.WeaponSlot ~= "Knife" and getgenv()._KETY_RageCamOverride)
-            )
+            local isRageKnife = isRageCamOverriding()
             if camRemote and not isRageKnife then
                 local p, y = pitchOverride, yawOverride % 360
                 pcall(function() camRemote:FireServer(encodeUnclamped(p, y), nil) end)
