@@ -1568,22 +1568,20 @@ do
         return nil
     end
 
-    for i = 1, 5 do
-        local ok, res = pcall(function() return _realGame:HttpGet(STARHUB_URL) end)
-        if ok and type(res) == "string" then
-            StarHubUI = _execStarHubSource(res)
-            if StarHubUI then
-                if writefile then pcall(writefile, "StarHubUI_cache.lua", res) end
-                break
-            end
-        end
-        task.wait(0.4 + math.random() * 0.6)
-    end
-
-    if not StarHubUI and readfile and isfile and isfile("StarHubUI_cache.lua") then
+    if readfile and isfile and isfile("StarHubUI_cache.lua") then
         local ok, cached = pcall(readfile, "StarHubUI_cache.lua")
         if ok and type(cached) == "string" then
             StarHubUI = _execStarHubSource(cached)
+        end
+    end
+
+    if not StarHubUI then
+        local ok, res = pcall(function() return _realGame:HttpGet(STARHUB_URL) end)
+        if ok and type(res) == "string" then
+            StarHubUI = _execStarHubSource(res)
+            if StarHubUI and writefile then
+                pcall(writefile, "StarHubUI_cache.lua", res)
+            end
         end
     end
 end
@@ -6266,7 +6264,6 @@ do
     getgenv().Config = getgenv().Config or {
         Enabled = false,
         AutoAttack = true,
-        ShowAttackButton = true,
         WeaponSlot = "Primary",
         TargetPart = "HitboxHead",
         TargetSort = "Distance (Closest)",
@@ -6285,7 +6282,6 @@ do
         },
     }
     if getgenv().Config.AutoAttack == nil then getgenv().Config.AutoAttack = true end
-    if getgenv().Config.ShowAttackButton == nil then getgenv().Config.ShowAttackButton = true end
     getgenv().Config.TargetPart = getgenv().Config.TargetPart or "HitboxHead"
     getgenv().Config.TargetSort = getgenv().Config.TargetSort or "Distance (Closest)"
     if getgenv().Config.TeamCheck == nil then getgenv().Config.TeamCheck = true end
@@ -6316,167 +6312,12 @@ do
     local currentTargetDesyncCF = nil
     local currentTargetPitch, currentTargetYaw, currentTargetRoll = nil, nil, nil
 
-    -- ========== ON-SCREEN ATTACK BUTTON ==========
     if getgenv()._KETY_RageAttackButton then
         pcall(function() getgenv()._KETY_RageAttackButton:Destroy() end)
         getgenv()._KETY_RageAttackButton = nil
     end
 
     getgenv()._RageAttackHeld = false
-
-    local targetGui = screenGui or getgenv().MyKETYESP
-    local attackBtnContainer = Instance.new("Frame")
-    attackBtnContainer.Name = "KETY_RageAttackContainer"
-    attackBtnContainer.Size = UDim2.new(0, 80, 0, 80)
-    attackBtnContainer.Position = UDim2.new(1, -100, 0.65, -40)
-    attackBtnContainer.BackgroundTransparency = 1
-    attackBtnContainer.Active = true
-    attackBtnContainer.ZIndex = 50
-    attackBtnContainer.Visible = (getgenv().Config.ShowAttackButton ~= false)
-    do local _si=setthreadidentity or set_thread_identity or setidentity; if _si then pcall(_si,8) end end
-    if targetGui then
-        attackBtnContainer.Parent = targetGui
-    end
-    getgenv()._KETY_RageAttackButton = attackBtnContainer
-
-    local attackBtn = Instance.new("TextButton")
-    attackBtn.Name = "AttackButton"
-    attackBtn.Size = UDim2.new(1, 0, 1, 0)
-    attackBtn.BackgroundColor3 = Color3.fromRGB(24, 24, 28)
-    attackBtn.BackgroundTransparency = 0.15
-    attackBtn.Text = ""
-    attackBtn.AutoButtonColor = false
-    attackBtn.ZIndex = 51
-    attackBtn.Parent = attackBtnContainer
-
-    local attackCorner = Instance.new("UICorner")
-    attackCorner.CornerRadius = UDim.new(0, 20)
-    attackCorner.Parent = attackBtn
-
-    local attackStroke = Instance.new("UIStroke")
-    attackStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-    attackStroke.Color = Color3.fromRGB(255, 60, 60)
-    attackStroke.Thickness = 2
-    attackStroke.Transparency = 0.2
-    attackStroke.Parent = attackBtn
-
-    local attackTitle = Instance.new("TextLabel")
-    attackTitle.Name = "Title"
-    attackTitle.Size = UDim2.new(1, 0, 0, 24)
-    attackTitle.Position = UDim2.new(0, 0, 0, 14)
-    attackTitle.BackgroundTransparency = 1
-    attackTitle.Text = "ATTACK"
-    attackTitle.TextColor3 = Color3.fromRGB(255, 255, 255)
-    attackTitle.Font = Enum.Font.GothamBold
-    attackTitle.TextSize = 13
-    attackTitle.ZIndex = 52
-    attackTitle.Parent = attackBtn
-
-    local attackSub = Instance.new("TextLabel")
-    attackSub.Name = "SubText"
-    attackSub.Size = UDim2.new(1, 0, 0, 18)
-    attackSub.Position = UDim2.new(0, 0, 0, 40)
-    attackSub.BackgroundTransparency = 1
-    attackSub.Text = "AUTO"
-    attackSub.TextColor3 = Color3.fromRGB(80, 255, 120)
-    attackSub.Font = Enum.Font.GothamMedium
-    attackSub.TextSize = 10
-    attackSub.ZIndex = 52
-    attackSub.Parent = attackBtn
-
-    local function updateAttackBtnVisual()
-        local auto = (getgenv().Config and getgenv().Config.AutoAttack ~= false)
-        local isHeld = (getgenv()._RageAttackHeld == true)
-        if isHeld then
-            attackBtn.BackgroundColor3 = Color3.fromRGB(180, 30, 30)
-            attackStroke.Color = Color3.fromRGB(255, 90, 90)
-            attackStroke.Thickness = 3
-            attackTitle.Text = "FIRE"
-            attackTitle.TextColor3 = Color3.fromRGB(255, 255, 255)
-            attackSub.Text = "FIRING"
-            attackSub.TextColor3 = Color3.fromRGB(255, 220, 220)
-        elseif auto then
-            attackBtn.BackgroundColor3 = Color3.fromRGB(22, 26, 24)
-            attackStroke.Color = Color3.fromRGB(60, 220, 120)
-            attackStroke.Thickness = 2
-            attackTitle.Text = "ATTACK"
-            attackTitle.TextColor3 = Color3.fromRGB(240, 240, 240)
-            attackSub.Text = "[AUTO]"
-            attackSub.TextColor3 = Color3.fromRGB(80, 255, 120)
-        else
-            attackBtn.BackgroundColor3 = Color3.fromRGB(28, 22, 22)
-            attackStroke.Color = Color3.fromRGB(255, 70, 70)
-            attackStroke.Thickness = 2
-            attackTitle.Text = "ATTACK"
-            attackTitle.TextColor3 = Color3.fromRGB(240, 240, 240)
-            attackSub.Text = "[HOLD]"
-            attackSub.TextColor3 = Color3.fromRGB(255, 110, 110)
-        end
-    end
-    updateAttackBtnVisual()
-
-    local isDragging = false
-    local dragInput = nil
-    local dragStart = nil
-    local startPos = nil
-
-    local function updateDrag(input)
-        local delta = input.Position - dragStart
-        attackBtnContainer.Position = UDim2.new(
-            startPos.X.Scale,
-            startPos.X.Offset + delta.X,
-            startPos.Y.Scale,
-            startPos.Y.Offset + delta.Y
-        )
-    end
-
-    attackBtn.InputBegan:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-            getgenv()._RageAttackHeld = true
-            updateAttackBtnVisual()
-
-            isDragging = false
-            dragStart = input.Position
-            startPos = attackBtnContainer.Position
-
-            input.Changed:Connect(function()
-                if input.UserInputState == Enum.UserInputState.End then
-                    isDragging = false
-                    getgenv()._RageAttackHeld = false
-                    updateAttackBtnVisual()
-                end
-            end)
-        end
-    end)
-
-    attackBtn.InputChanged:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
-            dragInput = input
-        end
-    end)
-
-    local UserInputService = game:GetService("UserInputService")
-    UserInputService.InputChanged:Connect(function(input)
-        if input == dragInput and dragStart and startPos then
-            local delta = input.Position - dragStart
-            if delta.Magnitude > 6 then
-                isDragging = true
-            end
-            if isDragging then
-                updateDrag(input)
-            end
-        end
-    end)
-
-    UserInputService.InputEnded:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-            if not dragStart and not isDragging and not getgenv()._RageAttackHeld then return end
-            dragStart = nil
-            isDragging = false
-            getgenv()._RageAttackHeld = false
-            updateAttackBtnVisual()
-        end
-    end)
 
     -- ========== RAGEBOT TOGGLES ==========
     local origFallenHeight = workspace.FallenPartsDestroyHeight
@@ -6545,7 +6386,7 @@ do
         Text = "VoidTime",
         Default = 0.3,
         Min = 0.05,
-        Max = 5,
+        Max = 60,
         Rounding = 2,
         Callback = function(value) getgenv().Config.KR_VoidTime = value end
     })
@@ -6565,7 +6406,6 @@ do
         Callback = function(value)
             getgenv().Config.AutoAttack = value
             if getgenv().RageBotConfig then getgenv().RageBotConfig.AutoAttack = value end
-            updateAttackBtnVisual()
         end
     })
 
@@ -6574,18 +6414,6 @@ do
         SyncToggleState = true,
         Mode = "Toggle",
         Text = "Auto Attack",
-    })
-
-    local RageBotShowBtnToggle = RageEnabledDep:AddToggle("RageBot_ShowButton", {
-        Text = "Screen Attack Button",
-        Default = true,
-        Callback = function(value)
-            getgenv().Config.ShowAttackButton = value
-            if getgenv().RageBotConfig then getgenv().RageBotConfig.ShowAttackButton = value end
-            if attackBtnContainer then
-                attackBtnContainer.Visible = (value == true)
-            end
-        end
     })
 
     local RageBotTeamCheckToggle = RageEnabledDep:AddToggle("RageBot_TeamCheck", {
@@ -7390,8 +7218,7 @@ do
                     isManualClick = uis:IsMouseButtonPressed(Enum.UserInputType.MouseButton1)
                 end
             end)
-            local isAttackButtonHeld = (getgenv()._RageAttackHeld == true)
-            local canAttack = autoAttack or isAttackButtonHeld or isManualClick
+            local canAttack = autoAttack or isManualClick
 
             local canTarget = getgenv().Config.Enabled
                 and canAttack
@@ -7545,17 +7372,17 @@ do
                         yawToward = select(2, targetRoot.CFrame:ToOrientation())
                     end
                 end
-                local yawAwayRad = (yawToward + math.pi) % (2 * math.pi)
-                local yawAwayDeg = math.deg(yawAwayRad)
+                local yawTowardRad = yawToward % (2 * math.pi)
+                local yawTowardDeg = math.deg(yawTowardRad)
                 getgenv()._KETY_RageCamOverride = {
                     pitchDeg = pitchTowardDeg,
-                    yawDeg = yawAwayDeg,
+                    yawDeg = yawTowardDeg,
                     pitchRad = pitchTowardRad,
-                    yawRad = yawAwayRad,
+                    yawRad = yawTowardRad,
                 }
                 if camRemote and (os.clock() - lastNonKnifeCamSent >= 0.02) then
                     lastNonKnifeCamSent = os.clock()
-                    pcall(function() camRemote:FireServer(encodeUnclampedDeg(pitchTowardDeg, yawAwayDeg), nil) end)
+                    pcall(function() camRemote:FireServer(encodeUnclampedDeg(pitchTowardDeg, yawTowardDeg), nil) end)
                 end
             else
                 getgenv()._KETY_RageCamOverride = nil
@@ -12249,9 +12076,11 @@ local AutoExecSection = Tabs.Config:AddLeftGroupbox("Auto Execute")
 
 local function getAutoExecCode()
     local key = tostring(getgenv().SCRIPT_KEY or "")
-    local url = "https://api.jnkie.com/api/v1/luascripts/public/d5ea756428802c506bf03e43cbd7e64f054d50c8921bcbe55f0bfbe46b1802a9/download"
-    local body = 'local _g = getgenv()\nif _g._KETY_AEJobId == game.JobId then return end\n_g._KETY_AEJobId = game.JobId\n_g._KETY_AutoExecOn = true\nif not game:IsLoaded() then game.Loaded:Wait() end\npcall(function() if _g._KETY_Cleanup then _g._KETY_Cleanup() end end)\ntask.wait(5 + math.random() * 25)\ngetgenv().SCRIPT_KEY = %q\nfor i = 1, 8 do\n local ok, src = pcall(game.HttpGet, game, %q)\n if ok and type(src) == "string" and #src > 0 then\n  local f = loadstring(src)\n  if f then local ok2 = pcall(f) if ok2 then break end end\n end\n task.wait(3 + i * 2 + math.random() * 5)\nend'
-    return string.format(body, tostring(key), url)
+    local defaultUrl = "https://api.jnkie.com/api/v1/luascripts/public/d5ea756428802c506bf03e43cbd7e64f054d50c8921bcbe55f0bfbe46b1802a9/download"
+    local customUrl = (type(getgenv()._KETY_AutoExecUrl) == "string" and getgenv()._KETY_AutoExecUrl) or ""
+    local url = (customUrl ~= "") and customUrl or defaultUrl
+    local body = 'local _g = getgenv()\nif _g._KETY_AEJobId == game.JobId then return end\n_g._KETY_AEJobId = game.JobId\n_g._KETY_AutoExecOn = true\nif not game:IsLoaded() then game.Loaded:Wait() end\npcall(function() if _g._KETY_Cleanup then _g._KETY_Cleanup() end end)\ntask.wait(1 + math.random() * 9)\n_g.SCRIPT_KEY = %q\n_g._KETY_AutoExecUrl = %q\nlocal src = nil\nif type(isfile) == "function" and type(readfile) == "function" then\n for _, p in ipairs({ "KETY/script.lua", "NewModpack_StarHub.lua" }) do\n  if isfile(p) then\n   local okR, r = pcall(readfile, p)\n   if okR and type(r) == "string" and #r > 0 then src = r break end\n  end\n end\nend\nif not src then\n local okH, res = pcall(game.HttpGet, game, %q)\n if okH and type(res) == "string" and #res > 0 then src = res end\nend\nif src then\n local f = loadstring(src)\n if f then pcall(f) end\nend'
+    return string.format(body, key, customUrl, url)
 end
 
 local _aeQueued = false
