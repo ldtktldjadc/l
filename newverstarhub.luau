@@ -1558,23 +1558,37 @@ do
 
     local STARLIGHT_URL = "https://raw.githubusercontent.com/Nebula-Softworks/Starlight-Interface-Suite/master/Source.lua"
     local Starlight = nil
+    local _slLoadErr = nil
     do
+        local _origCloneRef = cloneref
+        local function _safeCloneRef(obj)
+            if typeof(obj) == "Instance" and type(_origCloneRef) == "function" then
+                return _origCloneRef(obj)
+            end
+            return obj
+        end
+
         local function _execSLSource(src)
             if type(src) ~= "string" or #src < 10000 or not src:find("CreateWindow", 1, true) then
+                _slLoadErr = "invalid source"
                 return nil
             end
             src = src:gsub("game%.Players", 'game:GetService("Players")')
-            local fn = loadstring(src)
-            if not fn then return nil end
+            local fn, compErr = loadstring(src)
+            if not fn then
+                _slLoadErr = tostring(compErr)
+                return nil
+            end
             if type(setfenv) == "function" then
                 local origEnv = (type(getfenv) == "function" and getfenv(fn)) or (type(getgenv) == "function" and getgenv()) or _G
-                local slEnv = setmetatable({ game = _slGame }, { __index = origEnv, __newindex = origEnv })
+                local slEnv = setmetatable({ game = _slGame, cloneref = _safeCloneRef }, { __index = origEnv, __newindex = origEnv })
                 pcall(setfenv, fn, slEnv)
             end
             local ok, lib = pcall(fn)
             if ok and type(lib) == "table" and type(lib.CreateWindow) == "function" then
                 return lib
             end
+            _slLoadErr = ok and "unexpected return" or tostring(lib)
             return nil
         end
 
@@ -1583,11 +1597,13 @@ do
             if ok and type(res) == "string" then
                 Starlight = _execSLSource(res)
                 if Starlight then break end
+            else
+                _slLoadErr = tostring(res)
             end
             task.wait(0.5)
         end
     end
-    if not Starlight then error("Failed to load Starlight-Interface-Suite") end
+    if not Starlight then error("Failed to load Starlight-Interface-Suite: " .. tostring(_slLoadErr)) end
 
     Toggles = {}
     Options = {}
