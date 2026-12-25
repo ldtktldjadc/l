@@ -40,17 +40,20 @@ do
         'local function AddToolTip(InfoStr, HoverInstance) if not InfoStr or InfoStr == "" then return { Set = function() end, Destroy = function() end } end'
     )
     src = src:gsub(
-        "Parent%.Instance%.Header%.Size = UDim2%.fromOffset%(Parent%.Instance%.Header%.Size%.X%.Offset %- 26, 20%)",
-        'if Parent and Parent.Instance and Parent.Instance:FindFirstChild("Header") then Parent.Instance.Header.Size = UDim2.fromOffset(Parent.Instance.Header.Size.X.Offset - 26, 20) end'
+        "Parent%.Instance%.Header%.Size = UDim2%.fromOffset%(Parent%.Instance%.Header%.Size%.X%.Offset ([%+%-]) 26, 20%)",
+        'if Parent and Parent.Instance and Parent.Instance:FindFirstChild("Header") then Parent.Instance.Header.Size = UDim2.fromOffset(Parent.Instance.Header.Size.X.Offset %1 26, 20) end'
     )
 
+    local _noop = function() end
     local fn, err = loadstring(src)
-    if not fn then error("Starlight compile error: " .. tostring(err)) end
+    if not fn then return end
     if type(setfenv) == "function" then
         local origEnv = (type(getfenv) == "function" and getfenv(fn)) or getgenv()
-        pcall(setfenv, fn, setmetatable({ cloneref = _safeCloneRef }, { __index = origEnv, __newindex = origEnv }))
+        pcall(setfenv, fn, setmetatable({ cloneref = _safeCloneRef, print = _noop, warn = _noop }, { __index = origEnv, __newindex = origEnv }))
     end
-    Starlight = fn()
+    local okSL, resSL = pcall(fn)
+    if not okSL then return end
+    Starlight = resSL
 end
 
 -- ========== RIVALS CONTROLLERS & HELPERS ==========
@@ -97,6 +100,15 @@ local AimLockSettings = {
     FovTransparency = 0,
 }
 
+local SilentConfig = {
+    Enabled = false,
+    SilentFOV = 100,
+    SilentHitChance = 100,
+    SilentTargetPart = "HitboxHead",
+    WallCheck = false,
+    TeamCheck = false,
+}
+
 local _parts = {
     "HitboxHead", "HitboxHeadSmall", "HitboxBody", "HitboxBodySmall",
     "Head", "UpperTorso", "LowerTorso", "HumanoidRootPart",
@@ -108,8 +120,8 @@ local _parts = {
 local _targetPartValues = { "HitboxHead", "HitboxHeadSmall", "HitboxBody", "HitboxBodySmall", "Random", "Closest" }
 for i = 5, #_parts do table.insert(_targetPartValues, _parts[i]) end
 
-local function isEnemy(plr)
-    if not AimLockSettings.TeamCheck then return true end
+local function isEnemy(plr, teamCheckEnabled)
+    if not teamCheckEnabled then return true end
     if not plr or plr == lp then return false end
     if SpectateController then
         local duel = SpectateController.CurrentDuelSubject
@@ -148,8 +160,8 @@ local _wallParams = RaycastParams.new()
 _wallParams.FilterType = Enum.RaycastFilterType.Exclude
 _wallParams.IgnoreWater = true
 
-local function isBehindWall(targetPos, targetChar)
-    if not AimLockSettings.VisibleCheck then return false end
+local function isBehindWall(targetPos, targetChar, wallCheckEnabled, ignoreTransparent)
+    if not wallCheckEnabled then return false end
     local cam = workspace.CurrentCamera
     if not cam or not targetPos then return false end
     local ign = { cam }
@@ -159,7 +171,7 @@ local function isBehindWall(targetPos, targetChar)
     local origin = cam.CFrame.Position
     local ok, result = pcall(workspace.Raycast, workspace, origin, targetPos - origin, _wallParams)
     if not (ok and result and result.Instance) then return false end
-    if result.Instance.Transparency >= 0.8 then return false end
+    if ignoreTransparent and result.Instance.Transparency >= 0.8 then return false end
     return true
 end
 
@@ -231,7 +243,7 @@ local function getTarget()
         local ok = fighter and fighter.Player and fighter.Entity and isAlive
         local wallFailed = true
         if ok then
-            local s, r = pcall(isBehindWall, AL_LockedTarget.Position, fighter.Entity.Model)
+            local s, r = pcall(isBehindWall, AL_LockedTarget.Position, fighter.Entity.Model, AimLockSettings.VisibleCheck, true)
             wallFailed = (not s) or (r and true or false)
         end
 
@@ -266,7 +278,7 @@ local function getTarget()
         for _, fighter in pairs(FighterController.Objects) do
             local isAlive = fighter.Entity and (getHealth(fighter.Entity) > 0)
             if not AimLockSettings.AliveCheck then isAlive = true end
-            if fighter ~= FighterController.LocalFighter and fighter.Entity and isAlive and isEnemy(fighter.Player) then
+            if fighter ~= FighterController.LocalFighter and fighter.Entity and isAlive and isEnemy(fighter.Player, AimLockSettings.TeamCheck) then
                 local char = fighter.Entity.Model
                 local hrp = char and char:FindFirstChild("HumanoidRootPart")
                 if hrp and lp.Character and lp.Character:FindFirstChild("HumanoidRootPart") then
@@ -275,7 +287,7 @@ local function getTarget()
                         local part = resolveTargetPart(char, AimLockSettings.TargetPart)
                         if part then
                             local sp, onScreen = camera:WorldToViewportPoint(part.Position)
-                            if onScreen and not isBehindWall(part.Position, char) then
+                            if onScreen and not isBehindWall(part.Position, char, AimLockSettings.VisibleCheck, true) then
                                 local mouseDist = (AimLockSettings.FovShape == "Square")
                                     and math.max(math.abs(sp.X - screenCenter.X), math.abs(sp.Y - screenCenter.Y))
                                     or (Vector2.new(sp.X, sp.Y) - screenCenter).Magnitude
@@ -339,6 +351,85 @@ if CameraController and CameraController.Rotation then
         camera.CFrame = CFrame.new(camOrigin) * (delta * camera.CFrame.Rotation)
         CameraController.Rotation = newRot
     end)
+end
+
+-- ========== SILENT AIM (Raycast Hook) ==========
+local _saActive = true
+local _saCurrentTarget = nil
+local _lastSaTargetUpdate = 0
+local _saOldNamecall = nil
+
+local function getClosestSilentTarget(maxFOV, partMode)
+    local closest, closestDist = nil, (maxFOV == 100 and 500 or (maxFOV or 300))
+    local mousePos = UserInputService:GetMouseLocation()
+    local curCam = workspace.CurrentCamera
+    if not curCam then return nil end
+
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= lp and isEnemy(p, SilentConfig.TeamCheck) then
+            local char = p.Character
+            local hum = char and char:FindFirstChildOfClass("Humanoid")
+            local root = char and char:FindFirstChild("HumanoidRootPart")
+
+            if char and hum and hum.Health > 0 and root then
+                local hitPart = resolveTargetPart(char, partMode) or root
+                if SilentConfig.WallCheck and hitPart and isBehindWall(hitPart.Position, char, true, false) then
+                    continue
+                end
+                local scrPos, onScreen = curCam:WorldToViewportPoint(hitPart.Position)
+                if onScreen and scrPos.Z > 0 then
+                    local fovDist = (Vector2.new(scrPos.X, scrPos.Y) - mousePos).Magnitude
+                    if fovDist <= closestDist then
+                        closest = hitPart
+                        closestDist = fovDist
+                    end
+                end
+            end
+        end
+    end
+    return closest
+end
+
+local saConn = RunService.Heartbeat:Connect(function()
+    if not _saActive or not SilentConfig.Enabled then
+        _saCurrentTarget = nil
+        return
+    end
+    local now = tick()
+    if now - _lastSaTargetUpdate < 0.05 then return end
+    _lastSaTargetUpdate = now
+
+    local target = getClosestSilentTarget(SilentConfig.SilentFOV, SilentConfig.SilentTargetPart)
+    if target then
+        local tModel = target:IsA("Model") and target or target:FindFirstAncestorOfClass("Model")
+        local tPlr = tModel and Players:GetPlayerFromCharacter(tModel)
+        if tPlr and not isEnemy(tPlr, SilentConfig.TeamCheck) then
+            _saCurrentTarget = nil
+            return
+        end
+    end
+    _saCurrentTarget = target
+end)
+
+if hookmetamethod and newcclosure and checkcaller then
+    _saOldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
+        local method = getnamecallmethod()
+        if _saActive and (method == "Raycast" or method == "raycast") and self == workspace and SilentConfig.Enabled and _saCurrentTarget and not checkcaller() then
+            local origin, direction = ...
+            if typeof(origin) == "Vector3" and typeof(direction) == "Vector3" then
+                if not (math.abs(direction.X) < 0.01 and math.abs(direction.Z) < 0.01 and direction.Y < -5) then
+                    local mag = direction.Magnitude
+                    if mag >= 15 and _saCurrentTarget.Parent then
+                        if math.random(1, 100) <= (SilentConfig.SilentHitChance or 100) then
+                            local resultDir = (_saCurrentTarget.Position - origin).Unit * mag
+                            return _saOldNamecall(self, origin, resultDir, select(3, ...))
+                        end
+                    end
+                end
+            end
+        end
+        return _saOldNamecall(self, ...)
+    end))
 end
 
 -- ========== FOV OVERLAY ==========
@@ -525,18 +616,17 @@ local Window = Starlight:CreateWindow({
 
 local TabSection = Window:CreateTabSection("COMBAT", true)
 local CombatTab = TabSection:CreateTab({ Name = "AimLock", Columns = 2 }, "AimLockTab")
+local SilentTab = TabSection:CreateTab({ Name = "Silent Aim", Columns = 1 }, "SilentAimTab")
 
-local MainBox = CombatTab:CreateGroupbox({ Name = "AimLock", Column = 1, Style = 1 }, "AL_Main")
-local FovBox  = CombatTab:CreateGroupbox({ Name = "FOV", Column = 2, Style = 1 }, "AL_Fov")
+local MainBox   = CombatTab:CreateGroupbox({ Name = "AimLock", Column = 1, Style = 1 }, "AL_Main")
+local FovBox    = CombatTab:CreateGroupbox({ Name = "FOV", Column = 2, Style = 1 }, "AL_Fov")
+local SilentBox = SilentTab:CreateGroupbox({ Name = "Silent Aim", Column = 1, Style = 1 }, "SA_Main")
 
 -- ========== KEYBIND MENU & BIND LOGIC ==========
 local _conns = {}
 local _kbShowMenu = true
-local _kbKey = "None"
-local _kbMode = "Toggle" -- "Toggle" | "Hold"
-local _kbPicking = false
-local _kbHeld = false
-local _suppressToggleCb = false
+local _pickingEntry = nil
+local _bindEntries = {}
 
 local kbFrame = Instance.new("Frame")
 kbFrame.Name = "AimLock_KeybindMenu"
@@ -564,17 +654,15 @@ kbHeader.TextXAlignment = Enum.TextXAlignment.Left
 kbHeader.Text = "Keybinds"
 kbHeader.ZIndex = 41
 
-local kbItemLbl = Instance.new("TextLabel", kbFrame)
-kbItemLbl.Size = UDim2.new(1, -16, 0, 18)
-kbItemLbl.Position = UDim2.new(0, 8, 0, 24)
-kbItemLbl.BackgroundTransparency = 1
-kbItemLbl.Font = Enum.Font.GothamMedium
-kbItemLbl.TextSize = 11
-kbItemLbl.TextColor3 = Color3.fromRGB(147, 255, 239)
-kbItemLbl.TextXAlignment = Enum.TextXAlignment.Left
-kbItemLbl.Text = ""
-kbItemLbl.Visible = false
-kbItemLbl.ZIndex = 41
+local kbList = Instance.new("Frame", kbFrame)
+kbList.Size = UDim2.new(1, -16, 0, 0)
+kbList.Position = UDim2.new(0, 8, 0, 24)
+kbList.BackgroundTransparency = 1
+kbList.AutomaticSize = Enum.AutomaticSize.Y
+kbList.ZIndex = 41
+local kbLayout = Instance.new("UIListLayout", kbList)
+kbLayout.SortOrder = Enum.SortOrder.LayoutOrder
+kbLayout.Padding = UDim.new(0, 2)
 
 do
     local dragging, dragStart, startPos = false, nil, nil
@@ -599,89 +687,142 @@ do
 end
 
 local function updateKeybindMenu()
-    if not _kbShowMenu or not AimLockSettings.Enabled then
-        kbItemLbl.Visible = false
+    if not _kbShowMenu then
         kbFrame.Visible = false
         return
     end
-    local hasKey = (_kbKey ~= nil and _kbKey ~= "" and _kbKey ~= "None")
-    if hasKey then
-        kbItemLbl.Text = string.format("[%s] AimLock (%s)", tostring(_kbKey), tostring(_kbMode))
-    else
-        kbItemLbl.Text = "AimLock (Always)"
+    local count = 0
+    local maxW = 176
+    for _, entry in ipairs(_bindEntries) do
+        local on = entry.getState()
+        if on then
+            local hasKey = (entry.key ~= nil and entry.key ~= "" and entry.key ~= "None")
+            entry.hudLabel.Text = hasKey
+                and string.format("[%s] %s (%s)", tostring(entry.key), entry.label, tostring(entry.mode))
+                or string.format("%s (Always)", entry.label)
+            entry.hudLabel.Visible = true
+            count = count + 1
+            maxW = math.max(maxW, #entry.hudLabel.Text * 7 + 24)
+        else
+            entry.hudLabel.Visible = false
+        end
     end
-    kbItemLbl.Visible = true
-    kbFrame.Visible = true
-    local w = math.max(190, #kbItemLbl.Text * 7 + 24)
-    kbFrame.Size = UDim2.new(0, w, 0, 48)
+    kbFrame.Visible = (count > 0)
+    if count > 0 then
+        kbFrame.Size = UDim2.new(0, maxW, 0, 28 + count * 20)
+    end
 end
 
-local EnabledToggle = MainBox:CreateToggle({
-    Name = "Enabled",
-    CurrentValue = false,
-    Style = 2,
-    Callback = function(v)
-        if _suppressToggleCb then return end
+local function createBindFeature(box, prefix, labelText, getState, setState)
+    local hudLabel = Instance.new("TextLabel", kbList)
+    hudLabel.Size = UDim2.new(1, 0, 0, 18)
+    hudLabel.BackgroundTransparency = 1
+    hudLabel.Font = Enum.Font.GothamMedium
+    hudLabel.TextSize = 11
+    hudLabel.TextColor3 = Color3.fromRGB(147, 255, 239)
+    hudLabel.TextXAlignment = Enum.TextXAlignment.Left
+    hudLabel.Text = ""
+    hudLabel.Visible = false
+    hudLabel.ZIndex = 41
+
+    local entry = {
+        label = labelText,
+        key = "None",
+        mode = "Toggle",
+        held = false,
+        getState = getState,
+        hudLabel = hudLabel,
+    }
+    local suppressCb = false
+
+    local toggleObj = box:CreateToggle({
+        Name = "Enabled",
+        CurrentValue = false,
+        Style = 2,
+        Callback = function(v)
+            if suppressCb then return end
+            setState(v)
+            updateKeybindMenu()
+        end,
+    }, prefix .. "_Enabled")
+
+    function entry.applyState(state)
+        state = not not state
+        if getState() == state then return end
+        setState(state)
+        if toggleObj and toggleObj.Set then
+            suppressCb = true
+            pcall(function() toggleObj:Set({ CurrentValue = state }) end)
+            suppressCb = false
+        end
+        updateKeybindMenu()
+    end
+
+    local keyBtn = nil
+    keyBtn = box:CreateButton({
+        Name = "Keybind: None",
+        Style = 2,
+        Callback = function()
+            if _pickingEntry == entry then
+                _pickingEntry = nil
+                entry.key = "None"
+                entry.held = false
+                if keyBtn and keyBtn.Set then keyBtn:Set({ Name = "Keybind: None" }) end
+                updateKeybindMenu()
+                return
+            end
+            _pickingEntry = nil
+            if keyBtn and keyBtn.Set then keyBtn:Set({ Name = "Keybind: [...] (Press Key / Mouse)" }) end
+            task.delay(0.12, function()
+                _pickingEntry = entry
+            end)
+        end,
+    }, prefix .. "_KeyBtn")
+    entry.keyBtn = keyBtn
+
+    local modeLbl = box:CreateLabel({ Name = "Bind Mode" }, prefix .. "_ModeLbl")
+    modeLbl:AddDropdown({
+        Options = { "Toggle", "Hold" },
+        CurrentOption = { "Toggle" },
+        MultipleOptions = false,
+        Callback = function(opt)
+            entry.mode = (type(opt) == "table" and opt[1]) or opt or "Toggle"
+            entry.held = false
+            if entry.mode == "Hold" and entry.key ~= "None" then
+                entry.applyState(false)
+            end
+            updateKeybindMenu()
+        end,
+    }, prefix .. "_BindMode")
+
+    _bindEntries[#_bindEntries + 1] = entry
+    return entry
+end
+
+createBindFeature(
+    MainBox,
+    "AL",
+    "AimLock",
+    function() return AimLockSettings.Enabled end,
+    function(v)
         AimLockSettings.Enabled = v
         if not v then
             AL_LockedTarget = nil
             AL_LockedFighter = nil
         end
-        updateKeybindMenu()
-    end,
-}, "AL_Enabled")
-
-local function setAimLockEnabled(state)
-    state = not not state
-    if AimLockSettings.Enabled == state then return end
-    AimLockSettings.Enabled = state
-    if not state then
-        AL_LockedTarget = nil
-        AL_LockedFighter = nil
     end
-    if EnabledToggle and EnabledToggle.Set then
-        _suppressToggleCb = true
-        pcall(function() EnabledToggle:Set({ CurrentValue = state }) end)
-        _suppressToggleCb = false
+)
+
+createBindFeature(
+    SilentBox,
+    "SA",
+    "Silent Aim",
+    function() return SilentConfig.Enabled end,
+    function(v)
+        SilentConfig.Enabled = v
+        if not v then _saCurrentTarget = nil end
     end
-    updateKeybindMenu()
-end
-
-local KeyBindBtn = nil
-KeyBindBtn = MainBox:CreateButton({
-    Name = "Keybind: None",
-    Style = 2,
-    Callback = function()
-        if _kbPicking then
-            _kbPicking = false
-            _kbKey = "None"
-            _kbHeld = false
-            if KeyBindBtn and KeyBindBtn.Set then KeyBindBtn:Set({ Name = "Keybind: None" }) end
-            updateKeybindMenu()
-            return
-        end
-        _kbPicking = false
-        if KeyBindBtn and KeyBindBtn.Set then KeyBindBtn:Set({ Name = "Keybind: [...] (Press Key / Mouse)" }) end
-        task.delay(0.12, function()
-            _kbPicking = true
-        end)
-    end,
-}, "AL_KeyBtn")
-
-local ModeLabel = MainBox:CreateLabel({ Name = "Bind Mode" }, "AL_ModeLbl")
-ModeLabel:AddDropdown({
-    Options = { "Toggle", "Hold" },
-    CurrentOption = { "Toggle" },
-    MultipleOptions = false,
-    Callback = function(opt)
-        _kbMode = (type(opt) == "table" and opt[1]) or opt or "Toggle"
-        _kbHeld = false
-        if _kbMode == "Hold" and _kbKey ~= "None" then
-            setAimLockEnabled(false)
-        end
-        updateKeybindMenu()
-    end,
-}, "AL_BindMode")
+)
 
 MainBox:CreateToggle({
     Name = "Keybind Menu",
@@ -727,9 +868,11 @@ local function inputToKeyName(inp)
 end
 
 local function releaseHold()
-    if _kbMode == "Hold" and _kbHeld then
-        _kbHeld = false
-        setAimLockEnabled(false)
+    for _, entry in ipairs(_bindEntries) do
+        if entry.mode == "Hold" and entry.held then
+            entry.held = false
+            entry.applyState(false)
+        end
     end
 end
 
@@ -737,7 +880,8 @@ _conns[#_conns + 1] = UserInputService.WindowFocusReleased:Connect(releaseHold)
 _conns[#_conns + 1] = UserInputService.TextBoxFocused:Connect(releaseHold)
 
 _conns[#_conns + 1] = UserInputService.InputBegan:Connect(function(inp)
-    if _kbPicking then
+    if _pickingEntry then
+        local entry = _pickingEntry
         local u = inp.UserInputType
         local newKey = nil
         if u == Enum.UserInputType.MouseButton1 then
@@ -755,48 +899,66 @@ _conns[#_conns + 1] = UserInputService.InputBegan:Connect(function(inp)
             end
         end
         if newKey then
-            _kbPicking = false
-            _kbKey = newKey
-            _kbHeld = false
-            if KeyBindBtn and KeyBindBtn.Set then KeyBindBtn:Set({ Name = "Keybind: " .. newKey }) end
-            if _kbMode == "Hold" and newKey ~= "None" then
-                setAimLockEnabled(false)
+            _pickingEntry = nil
+            entry.key = newKey
+            entry.held = false
+            if entry.keyBtn and entry.keyBtn.Set then entry.keyBtn:Set({ Name = "Keybind: " .. newKey }) end
+            if entry.mode == "Hold" and newKey ~= "None" then
+                entry.applyState(false)
             end
             updateKeybindMenu()
         end
         return
     end
 
-    if _kbKey == "None" then return end
     if UserInputService:GetFocusedTextBox() then return end
-
     local keyName = inputToKeyName(inp)
-    if keyName ~= _kbKey then return end
+    if not keyName then return end
 
     if (keyName == "MB1" or keyName == "MB2") and isMouseOverStarlightUI(inp.Position) then
         return
     end
 
-    if _kbMode == "Toggle" then
-        setAimLockEnabled(not AimLockSettings.Enabled)
-    elseif _kbMode == "Hold" then
-        if not _kbHeld then
-            _kbHeld = true
-            setAimLockEnabled(true)
+    for _, entry in ipairs(_bindEntries) do
+        if entry.key == keyName then
+            if entry.mode == "Toggle" then
+                entry.applyState(not entry.getState())
+            elseif entry.mode == "Hold" and not entry.held then
+                entry.held = true
+                entry.applyState(true)
+            end
         end
     end
 end)
 
 _conns[#_conns + 1] = UserInputService.InputEnded:Connect(function(inp)
-    if _kbPicking or _kbKey == "None" or _kbMode ~= "Hold" then return end
+    if _pickingEntry then return end
     local keyName = inputToKeyName(inp)
-    if keyName == _kbKey and _kbHeld then
-        _kbHeld = false
-        setAimLockEnabled(false)
+    if not keyName then return end
+    for _, entry in ipairs(_bindEntries) do
+        if entry.mode == "Hold" and entry.key == keyName and entry.held then
+            entry.held = false
+            entry.applyState(false)
+        end
     end
 end)
 
 MainBox:CreateDivider()
+
+SilentBox:CreateDivider()
+local SAPartLabel = SilentBox:CreateLabel({ Name = "Target Part" }, "SA_PartLbl")
+SAPartLabel:AddDropdown({
+    Options = _targetPartValues,
+    CurrentOption = { "HitboxHead" },
+    MultipleOptions = false,
+    Callback = function(opt)
+        SilentConfig.SilentTargetPart = (type(opt) == "table" and opt[1]) or opt or "HitboxHead"
+    end,
+}, "SA_Part")
+SilentBox:CreateSlider({ Name = "Hit Chance (%)", Range = { 1, 100 }, Increment = 1, CurrentValue = 100, Callback = function(v) SilentConfig.SilentHitChance = v end }, "SA_Chance")
+SilentBox:CreateSlider({ Name = "FOV", Range = { 10, 1000 }, Increment = 1, CurrentValue = 100, Callback = function(v) SilentConfig.SilentFOV = v end }, "SA_FOV")
+SilentBox:CreateToggle({ Name = "Wall Check", CurrentValue = false, Style = 2, Callback = function(v) SilentConfig.WallCheck = v end }, "SA_Wall")
+SilentBox:CreateToggle({ Name = "Team Check", CurrentValue = false, Style = 2, Callback = function(v) SilentConfig.TeamCheck = v end }, "SA_Team")
 
 MainBox:CreateToggle({ Name = "TeamCheck", CurrentValue = false, Style = 2, Callback = function(v) AimLockSettings.TeamCheck = v end }, "AL_Team")
 MainBox:CreateToggle({ Name = "VisibleCheck", CurrentValue = false, Style = 2, Callback = function(v) AimLockSettings.VisibleCheck = v end }, "AL_Vis")
@@ -854,7 +1016,14 @@ FovBox:CreateSlider({ Name = "Thickness", Range = { 1, 10 }, Increment = 0.1, Cu
 FovBox:CreateSlider({ Name = "Transparency", Range = { 0, 1 }, Increment = 0.01, CurrentValue = 0, Callback = function(v) AimLockSettings.FovTransparency = v end }, "AL_FovTrans")
 
 getgenv()._AimLockSL_Cleanup = function()
+    _saActive = false
+    _saCurrentTarget = nil
+    if _saOldNamecall and hookmetamethod then
+        pcall(function() hookmetamethod(game, "__namecall", _saOldNamecall) end)
+        _saOldNamecall = nil
+    end
     pcall(function() RunService:UnbindFromRenderStep("AimLockLate") end)
+    if saConn then pcall(function() saConn:Disconnect() end) end
     for _, c in ipairs(_conns) do pcall(function() c:Disconnect() end) end
     if fovConn then pcall(function() fovConn:Disconnect() end) end
     if fovGui then pcall(function() fovGui:Destroy() end) end
