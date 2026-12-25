@@ -58,6 +58,14 @@ getgenv().DeviceSpoofValue = "Touch"
 getgenv()._LastPendingControls = nil
 
 -- 単一の __namecall ディスパッチャ（再実行時は既存チェーンをクリアして最新フックに差し替え）
+if getgenv()._KETY_OrigEncodeCamRot and getgenv()._KETY_LastUtilRef then
+    pcall(function() getgenv()._KETY_LastUtilRef.EncodeCameraRotation = getgenv()._KETY_OrigEncodeCamRot end)
+end
+if getgenv()._KETY_OrigKnifeStartAiming and getgenv()._KETY_LastKnifeRef then
+    pcall(function() getgenv()._KETY_LastKnifeRef.StartAiming = getgenv()._KETY_OrigKnifeStartAiming end)
+end
+getgenv()._ragebotUtilHooked = false
+getgenv().KnifeHooked_RageBot = false
 if type(getgenv()._KETY_NCChains) == "table" then
     table.clear(getgenv()._KETY_NCChains)
     getgenv()._SetControlsHooked = false
@@ -79,14 +87,25 @@ if not getgenv()._KETY_NCChains and hookmetamethod and newcclosure then
     getgenv()._KETY_Cleanup = function()
         pcall(function() hookmetamethod(game, "__namecall", realOld) end)
         pcall(function() table.clear(chains) end)
+        if getgenv()._KETY_OrigEncodeCamRot and getgenv()._KETY_LastUtilRef then
+            pcall(function() getgenv()._KETY_LastUtilRef.EncodeCameraRotation = getgenv()._KETY_OrigEncodeCamRot end)
+        end
+        if getgenv()._KETY_OrigKnifeStartAiming and getgenv()._KETY_LastKnifeRef then
+            pcall(function() getgenv()._KETY_LastKnifeRef.StartAiming = getgenv()._KETY_OrigKnifeStartAiming end)
+        end
         getgenv()._KETY_NCChains = nil
         getgenv()._SetControlsHooked = false
         getgenv()._SilentNCHooked = false
         getgenv()._ragebotCamHooked = false
+        getgenv()._ragebotUtilHooked = false
+        getgenv().KnifeHooked_RageBot = false
         getgenv()._antiAimHooked = false
         getgenv().OOBHookExecuted = false
         getgenv().ModpackLoaded = false
+        getgenv()._KETY_KnifeTargetYaw = nil
+        getgenv()._KETY_RageCamOverride = nil
         getgenv()._KETY_GenN = (getgenv()._KETY_GenN or 0) + 1
+        pcall(function() game:GetService("RunService"):UnbindFromRenderStep("__restore") end)
         if getgenv()._KETY_Conns then
             for _, c in ipairs(getgenv()._KETY_Conns) do pcall(function() c:Disconnect() end) end
         end
@@ -245,6 +264,9 @@ local cam = workspace.CurrentCamera
 
 -- Cleanup old instances for re-execution
 
+if getgenv().MyLunaLibrary then
+    pcall(function() getgenv().MyLunaLibrary:Unload() end)
+end
 if getgenv().MyStarHubLibrary then
     pcall(function() getgenv().MyStarHubLibrary:Unload() end)
 end
@@ -1430,1706 +1452,1313 @@ RunService.Heartbeat:Connect(function()
 end)
 
 
--- ========== STARHUB UI ADAPTER ==========
-_G.STARHUB_LIBRARY_ONLY = true
-if getgenv()._KETY_StarHubConns then
-    for _, c in ipairs(getgenv()._KETY_StarHubConns) do
-        pcall(function() c:Disconnect() end)
+-- ========== LUNA UI ADAPTER ==========
+local Library, Toggles, Options
+do
+    if getgenv()._KETY_LunaConns then
+        for _, c in ipairs(getgenv()._KETY_LunaConns) do
+            pcall(function() c:Disconnect() end)
+        end
     end
-end
-getgenv()._KETY_StarHubConns = {}
-local _starConns = getgenv()._KETY_StarHubConns
+    getgenv()._KETY_LunaConns = {}
+    local _lunaConns = getgenv()._KETY_LunaConns
 
-local function _wrapStarSignal(sig)
-    return setmetatable({}, {
-        __index = function(_, k)
-            if k == "Connect" or k == "connect" then
-                return function(_, fn)
-                    local c = sig:Connect(function(...)
-                        _fixId()
-                        return fn(...)
-                    end)
-                    _starConns[#_starConns + 1] = c
-                    return c
+    local function _wrapLunaSignal(sig)
+        return setmetatable({}, {
+            __index = function(_, k)
+                if k == "Connect" or k == "connect" then
+                    return function(_, fn)
+                        local c = sig:Connect(function(...)
+                            _fixId()
+                            return fn(...)
+                        end)
+                        _lunaConns[#_lunaConns + 1] = c
+                        return c
+                    end
+                elseif k == "Once" or k == "once" then
+                    return function(_, fn)
+                        local c = sig:Once(function(...)
+                            _fixId()
+                            return fn(...)
+                        end)
+                        _lunaConns[#_lunaConns + 1] = c
+                        return c
+                    end
+                elseif k == "Wait" or k == "wait" then
+                    return function() return sig:Wait() end
                 end
-            elseif k == "Once" or k == "once" then
-                return function(_, fn)
-                    local c = sig:Once(function(...)
-                        _fixId()
-                        return fn(...)
-                    end)
-                    _starConns[#_starConns + 1] = c
-                    return c
+                local v = sig[k]
+                if type(v) == "function" then
+                    return function(_, ...) return v(sig, ...) end
                 end
-            elseif k == "Wait" or k == "wait" then
-                return function() return sig:Wait() end
+                return v
             end
-            local v = sig[k]
+        })
+    end
+
+    local _lunaRS = setmetatable({
+        RenderStepped = _wrapLunaSignal(_RealRunService.RenderStepped),
+        Heartbeat = _wrapLunaSignal(_RealRunService.Heartbeat),
+        Stepped = _wrapLunaSignal(_RealRunService.Stepped),
+    }, {
+        __index = function(_, k)
+            local v = _RealRunService[k]
             if type(v) == "function" then
-                return function(_, ...) return v(sig, ...) end
+                return function(_, ...) return v(_RealRunService, ...) end
             end
             return v
         end
     })
-end
 
-local _starRS = setmetatable({
-    RenderStepped = _wrapStarSignal(_RealRunService.RenderStepped),
-    Heartbeat = _wrapStarSignal(_RealRunService.Heartbeat),
-    Stepped = _wrapStarSignal(_RealRunService.Stepped),
-}, {
-    __index = function(_, k)
-        local v = _RealRunService[k]
-        if type(v) == "function" then
-            return function(_, ...) return v(_RealRunService, ...) end
-        end
-        return v
-    end
-})
-
-local _starUIS = setmetatable({
-    InputBegan = _wrapStarSignal(_RealUIS.InputBegan),
-    InputEnded = _wrapStarSignal(_RealUIS.InputEnded),
-    InputChanged = _wrapStarSignal(_RealUIS.InputChanged),
-}, {
-    __index = function(_, k)
-        local v = _RealUIS[k]
-        if type(v) == "function" then
-            return function(_, ...) return v(_RealUIS, ...) end
-        end
-        return v
-    end
-})
-
-local _realGame = game
-local _starGame = setmetatable({}, {
-    __index = function(_, k)
-        if k == "GetService" or k == "getService" then
-            return function(_, name)
-                if name == "RunService" then return _starRS end
-                if name == "UserInputService" then return _starUIS end
-                return _realGame:GetService(name)
+    local _lunaUIS = setmetatable({
+        InputBegan = _wrapLunaSignal(_RealUIS.InputBegan),
+        InputEnded = _wrapLunaSignal(_RealUIS.InputEnded),
+        InputChanged = _wrapLunaSignal(_RealUIS.InputChanged),
+    }, {
+        __index = function(_, k)
+            local v = _RealUIS[k]
+            if type(v) == "function" then
+                return function(_, ...) return v(_RealUIS, ...) end
             end
+            return v
         end
-        local v = _realGame[k]
-        if type(v) == "function" then
-            return function(_, ...) return v(_realGame, ...) end
+    })
+
+    local _realGame = game
+    local _lunaGame = setmetatable({}, {
+        __index = function(_, k)
+            if k == "GetService" or k == "getService" then
+                return function(_, name)
+                    if name == "RunService" then return _lunaRS end
+                    if name == "UserInputService" then return _lunaUIS end
+                    return _realGame:GetService(name)
+                end
+            end
+            local v = _realGame[k]
+            if type(v) == "function" then
+                return function(_, ...) return v(_realGame, ...) end
+            end
+            return v
         end
-        return v
-    end
-})
+    })
 
-local STARHUB_URL = "https://raw.githubusercontent.com/STARLARP/StarHub-UI/main/StarHubUI.lua"
-local StarHubUI = nil
-do
-    local function _patchStarHubSource(src)
-        -- SearchInput で "(" や "[" を入力してもパターンエラーにならないよう plain search にする
-        src = src:gsub(
-            "string%.find%(item%.SearchText, q%)",
-            "string.find(item.SearchText, q, 1, true)"
-        )
-        return src
-    end
-
-    local function _execStarHubSource(src)
-        if type(src) ~= "string" or #src < 10000 or not src:find("CreateWindow", 1, true) then
+    local LUNA_URL = "https://raw.githubusercontent.com/Nebula-Softworks/Luna-Interface-Suite/refs/heads/master/source.lua"
+    local Luna = nil
+    do
+        local function _execLunaSource(src)
+            if type(src) ~= "string" or #src < 10000 or not src:find("CreateWindow", 1, true) then
+                return nil
+            end
+            local fn = loadstring(src)
+            if not fn then return nil end
+            if type(setfenv) == "function" then
+                local origEnv = (type(getfenv) == "function" and getfenv(fn)) or (type(getgenv) == "function" and getgenv()) or _G
+                local lunaEnv = setmetatable({ game = _lunaGame }, { __index = origEnv, __newindex = origEnv })
+                pcall(setfenv, fn, lunaEnv)
+            end
+            local ok, lib = pcall(fn)
+            if ok and type(lib) == "table" and type(lib.CreateWindow) == "function" then
+                return lib
+            end
             return nil
         end
-        local fn = loadstring(_patchStarHubSource(src))
-        if not fn then return nil end
-        if type(setfenv) == "function" then
-            local origEnv = (type(getfenv) == "function" and getfenv(fn)) or (type(getgenv) == "function" and getgenv()) or _G
-            local starEnv = setmetatable({ game = _starGame }, { __index = origEnv, __newindex = origEnv })
-            pcall(setfenv, fn, starEnv)
-        end
-        local ok, lib = pcall(fn)
-        if ok and type(lib) == "table" and type(lib.CreateWindow) == "function" then
-            return lib
-        end
-        return nil
-    end
 
-    for i = 1, 5 do
-        local ok, res = pcall(function() return _realGame:HttpGet(STARHUB_URL) end)
-        if ok and type(res) == "string" then
-            StarHubUI = _execStarHubSource(res)
-            if StarHubUI then
-                if writefile then pcall(writefile, "StarHubUI_cache.lua", res) end
-                break
+        for _ = 1, 3 do
+            local ok, res = pcall(function() return _realGame:HttpGet(LUNA_URL) end)
+            if ok and type(res) == "string" then
+                Luna = _execLunaSource(res)
+                if Luna then break end
             end
-        end
-        task.wait(0.4 + math.random() * 0.6)
-    end
-
-    if not StarHubUI and readfile and isfile and isfile("StarHubUI_cache.lua") then
-        local ok, cached = pcall(readfile, "StarHubUI_cache.lua")
-        if ok and type(cached) == "string" then
-            StarHubUI = _execStarHubSource(cached)
+            task.wait(0.5)
         end
     end
-end
-_G.STARHUB_LIBRARY_ONLY = nil
-if not StarHubUI then error("Failed to load StarHub-UI") end
-if StarHubUI.Icons then
-    -- 10709791882 (Zap) は Roblox 側で PrivateImage になり非表示になるため公開アイコン(lucide-wrench)へ差し替え
-    StarHubUI.Icons.Zap = "rbxassetid://10747383470"
-    StarHubUI.Icons.SoundMute = StarHubUI.Icons.Sound or "rbxassetid://10709810814"
-end
+    if not Luna then error("Failed to load Luna-Interface-Suite") end
 
-local TweenService = _realGame:GetService("TweenService")
-local HttpService = _realGame:GetService("HttpService")
-local SoundService = _realGame:GetService("SoundService")
+    Toggles = {}
+    Options = {}
+    getgenv().Toggles = Toggles
+    getgenv().Options = Options
 
-local Toggles = {}
-local Options = {}
-getgenv().Toggles = Toggles
-getgenv().Options = Options
+    Library = {
+        Toggles = Toggles,
+        Options = Options,
+        Unloaded = false,
+        ScreenGui = nil,
+        Luna = Luna,
+    }
+    getgenv().MyLunaLibrary = Library
+    getgenv().MyLinoriaLibrary = Library
 
-local Library = {
-    Toggles = Toggles,
-    Options = Options,
-    Unloaded = false,
-    ScreenGui = nil,
-    StarHub = StarHubUI,
-}
-getgenv().MyStarHubLibrary = Library
-getgenv().MyLinoriaLibrary = Library
-
-function Library:SafeCallback(f, ...)
-    if type(f) ~= "function" then return end
-    _fixId()
-    local ok, err = pcall(f, ...)
-    _fixId()
-    if not ok then
-        pcall(warn, "[KETY StarHub] Callback error:", err)
+    function Library:SafeCallback(f, ...)
+        if type(f) ~= "function" then return end
+        _fixId()
+        local ok, err = pcall(f, ...)
+        _fixId()
+        if not ok then
+            pcall(warn, "[KETY Luna] Callback error:", err)
+        end
     end
-end
 
-function Library:GiveSignal(conn)
-    if conn then
-        _ketyConns[#_ketyConns + 1] = conn
+    function Library:GiveSignal(conn)
+        if conn then
+            _ketyConns[#_ketyConns + 1] = conn
+        end
+        return conn
     end
-    return conn
-end
 
-function Library:UpdateColorsUsingRegistry()
-end
+    function Library:UpdateColorsUsingRegistry()
+    end
 
-local _depBoxes = {}
-function Library:UpdateDependencyBoxes()
-    for i = 1, #_depBoxes do
-        local db = _depBoxes[i]
-        if db and db.frame and db.frame.Parent then
-            local show = true
-            if type(db.deps) == "table" then
-                for j = 1, #db.deps do
-                    local pair = db.deps[j]
-                    local obj = pair[1]
-                    local expected = pair[2]
-                    if not obj or obj.Value ~= expected then
-                        show = false
-                        break
+    local _depBoxes = {}
+    function Library:UpdateDependencyBoxes()
+        for i = 1, #_depBoxes do
+            local db = _depBoxes[i]
+            if db then
+                local show = true
+                if type(db.deps) == "table" then
+                    for j = 1, #db.deps do
+                        local pair = db.deps[j]
+                        local obj = pair[1]
+                        local expected = pair[2]
+                        if not obj then
+                            show = false
+                            break
+                        end
+                        if type(expected) == "function" then
+                            if not expected(obj.Value) then
+                                show = false
+                                break
+                            end
+                        elseif obj.Value ~= expected then
+                            show = false
+                            break
+                        end
+                    end
+                end
+                db._visible = show
+                for _, inst in ipairs(db.instances) do
+                    if inst and inst.Parent then
+                        inst.Visible = show
                     end
                 end
             end
-            db.frame.Visible = show
         end
     end
-end
 
-function Library:Unload()
-    if Library.Unloaded then return end
-    Library.Unloaded = true
-    if getgenv()._KETY_Conns then
-        for _, c in ipairs(getgenv()._KETY_Conns) do
-            pcall(function() c:Disconnect() end)
-        end
+    function Library:Notify(cfgOrText, duration)
+        pcall(function()
+            if type(cfgOrText) == "table" then
+                Luna:Notification({
+                    Title = tostring(cfgOrText.Title or "KETY"),
+                    Content = tostring(cfgOrText.Content or ""),
+                    Icon = cfgOrText.Icon or "notifications_active",
+                    ImageSource = "Material",
+                })
+            else
+                Luna:Notification({
+                    Title = "KETY",
+                    Content = tostring(cfgOrText or ""),
+                    Icon = "notifications_active",
+                    ImageSource = "Material",
+                })
+            end
+        end)
     end
-    if getgenv()._KETY_StarHubConns then
-        for _, c in ipairs(getgenv()._KETY_StarHubConns) do
-            pcall(function() c:Disconnect() end)
-        end
-    end
-    if Library.ScreenGui and Library.ScreenGui.Parent then
-        pcall(function() Library.ScreenGui:Destroy() end)
-    end
-end
 
-local _StarWindow = nil
-local _refBoxCard, _refBoxStroke, _refAccentGlow, _refSubBox = nil, nil, nil, nil
-local _themeRefreshers = {}
+    -- ========== KEYBIND HUD & GLOBAL DISPATCHER ==========
+    local _allKeyPickers = {}
+    local _activePickingKP = nil
+    local _openModeSelect = nil
+    local _openModeSelectOwner = nil
+    local _kbFrame, _kbContainer = nil, nil
 
-local function _getColors()
-    local cur = StarHubUI.Settings and StarHubUI.Settings.CurrentTheme
-    local base = (cur and StarHubUI.Themes and StarHubUI.Themes[cur])
-        or (StarHubUI.Themes and StarHubUI.Themes.NeverloseCrimson)
-        or {}
-    return {
-        Background = (_StarWindow and _StarWindow.MainWindow and _StarWindow.MainWindow.BackgroundColor3) or base.Background or Color3.fromRGB(13, 14, 18),
-        Box = (_refBoxCard and _refBoxCard.Parent and _refBoxCard.BackgroundColor3) or base.Box or Color3.fromRGB(18, 19, 25),
-        SubBox = (_refSubBox and _refSubBox.Parent and _refSubBox.BackgroundColor3) or base.SubBox or Color3.fromRGB(24, 26, 34),
-        Border = (_refBoxStroke and _refBoxStroke.Parent and _refBoxStroke.Color) or base.Border or Color3.fromRGB(36, 35, 46),
-        Accent = (_refAccentGlow and _refAccentGlow.Parent and _refAccentGlow.BackgroundColor3) or base.Accent or Color3.fromRGB(235, 55, 75),
-        TextTitle = base.TextTitle or Color3.fromRGB(255, 255, 255),
-        TextBody = base.TextBody or Color3.fromRGB(220, 218, 228),
-        TextDim = base.TextDim or Color3.fromRGB(140, 136, 150),
-    }
-end
-
-local function _refreshThemeItems()
-    local c = _getColors()
-    for i = #_themeRefreshers, 1, -1 do
-        local fn = _themeRefreshers[i]
-        local ok = pcall(fn, c)
-        if not ok then
-            table.remove(_themeRefreshers, i)
-        end
-    end
-end
-
--- ========== STACKING STARHUB GLASS TOAST NOTIFICATIONS ==========
-local _toastContainer = nil
-local _activeToasts = {}
-
-local function _ensureToastContainer()
-    if _toastContainer and _toastContainer.Parent then return _toastContainer end
-    if not Library.ScreenGui then return nil end
-    local tc = Instance.new("Frame", Library.ScreenGui)
-    tc.Name = "KETY_ToastContainer"
-    tc.Size = UDim2.new(0, 320, 0.8, 0)
-    tc.Position = UDim2.new(0, 16, 0, 16)
-    tc.BackgroundTransparency = 1
-    tc.ZIndex = 4500
-    local lay = Instance.new("UIListLayout", tc)
-    lay.SortOrder = Enum.SortOrder.LayoutOrder
-    lay.Padding = UDim.new(0, 6)
-    _toastContainer = tc
-    return tc
-end
-
-function Library:Notify(cfgOrText, duration)
-    if type(cfgOrText) == "table" then
-        pcall(function() StarHubUI:Notify(cfgOrText) end)
-        return
-    end
-    local msg = tostring(cfgOrText or "")
-    local dur = tonumber(duration) or 3.5
-    pcall(function()
-        local tc = _ensureToastContainer()
-        if not tc then
-            StarHubUI:Notify({ Title = "KETY", Content = msg, Duration = dur })
-            return
-        end
-        while #_activeToasts >= 6 do
-            local oldest = table.remove(_activeToasts, 1)
-            if oldest and oldest.Parent then oldest:Destroy() end
-        end
-        local c = _getColors()
-        local card = Instance.new("Frame", tc)
-        card.Size = UDim2.new(1, 0, 0, 0)
-        card.AutomaticSize = Enum.AutomaticSize.Y
-        card.BackgroundColor3 = c.Background
-        card.BackgroundTransparency = 0.08
-        card.BorderSizePixel = 0
-        card.ZIndex = 4501
-        Instance.new("UICorner", card).CornerRadius = UDim.new(0, 10)
-        local st = Instance.new("UIStroke", card)
-        st.Color = c.Border
+    local function _ensureKeybindHud()
+        if _kbFrame and _kbFrame.Parent then return end
+        local parentGui = Library.ScreenGui
+        if not parentGui then return end
+        local f = Instance.new("Frame")
+        f.Name = "KETY_KeybindHud"
+        f.Size = UDim2.new(0, 210, 0, 28)
+        f.Position = UDim2.new(0, 18, 0.5, -60)
+        f.BackgroundColor3 = Color3.fromRGB(22, 22, 28)
+        f.BackgroundTransparency = 0.12
+        f.BorderSizePixel = 0
+        f.Visible = false
+        f.ZIndex = 40
+        f.Parent = parentGui
+        Instance.new("UICorner", f).CornerRadius = UDim.new(0, 10)
+        local st = Instance.new("UIStroke", f)
+        st.Color = Color3.fromRGB(64, 61, 76)
         st.Thickness = 1
 
-        local accentBar = Instance.new("Frame", card)
-        accentBar.Size = UDim2.new(0, 3, 1, -10)
-        accentBar.Position = UDim2.new(0, 5, 0, 5)
-        accentBar.BackgroundColor3 = c.Accent
-        accentBar.BorderSizePixel = 0
-        accentBar.ZIndex = 4502
-        Instance.new("UICorner", accentBar).CornerRadius = UDim.new(1, 0)
+        local hdr = Instance.new("TextLabel", f)
+        hdr.Size = UDim2.new(1, -16, 0, 22)
+        hdr.Position = UDim2.new(0, 10, 0, 2)
+        hdr.BackgroundTransparency = 1
+        hdr.Font = Enum.Font.GothamBold
+        hdr.TextSize = 10
+        hdr.TextColor3 = Color3.fromRGB(240, 240, 245)
+        hdr.TextXAlignment = Enum.TextXAlignment.Left
+        hdr.Text = "KEYBINDS"
+        hdr.ZIndex = 41
 
-        local pad = Instance.new("UIPadding", card)
-        pad.PaddingLeft = UDim.new(0, 14)
-        pad.PaddingRight = UDim.new(0, 10)
-        pad.PaddingTop = UDim.new(0, 7)
-        pad.PaddingBottom = UDim.new(0, 7)
+        local cont = Instance.new("Frame", f)
+        cont.Size = UDim2.new(1, -16, 0, 0)
+        cont.Position = UDim2.new(0, 8, 0, 24)
+        cont.BackgroundTransparency = 1
+        cont.AutomaticSize = Enum.AutomaticSize.Y
+        cont.ZIndex = 41
+        local lay = Instance.new("UIListLayout", cont)
+        lay.SortOrder = Enum.SortOrder.LayoutOrder
+        lay.Padding = UDim.new(0, 2)
 
-        local lbl = Instance.new("TextLabel", card)
-        lbl.Size = UDim2.new(1, 0, 0, 0)
-        lbl.AutomaticSize = Enum.AutomaticSize.Y
-        lbl.BackgroundTransparency = 1
-        lbl.Font = Enum.Font.GothamMedium
-        lbl.TextSize = 11
-        lbl.TextColor3 = c.TextTitle
-        lbl.TextXAlignment = Enum.TextXAlignment.Left
-        lbl.TextWrapped = true
-        lbl.Text = msg
-        lbl.ZIndex = 4502
-
-        _activeToasts[#_activeToasts + 1] = card
-
-        local dismissed = false
-        local function _dismiss()
-            if dismissed then return end
-            dismissed = true
-            for i, t in ipairs(_activeToasts) do
-                if t == card then
-                    table.remove(_activeToasts, i)
-                    break
-                end
+        local dragging, dragStart, startPos = false, nil, nil
+        f.InputBegan:Connect(function(inp)
+            if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+                dragging = true
+                dragStart = inp.Position
+                startPos = f.Position
             end
-            if card and card.Parent then
-                local tw = TweenService:Create(card, TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
-                    BackgroundTransparency = 1
-                })
-                TweenService:Create(lbl, TweenInfo.new(0.2), { TextTransparency = 1 }):Play()
-                TweenService:Create(accentBar, TweenInfo.new(0.2), { BackgroundTransparency = 1 }):Play()
-                TweenService:Create(st, TweenInfo.new(0.2), { Transparency = 1 }):Play()
-                tw.Completed:Connect(function()
-                    if card and card.Parent then card:Destroy() end
-                end)
-                tw:Play()
-                task.delay(0.25, function()
-                    if card and card.Parent then card:Destroy() end
-                end)
+        end)
+        Library:GiveSignal(_RealUIS.InputEnded:Connect(function(inp)
+            if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+                dragging = false
+            end
+        end))
+        Library:GiveSignal(_RealUIS.InputChanged:Connect(function(inp)
+            if dragging and (inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch) then
+                local delta = inp.Position - dragStart
+                f.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+            end
+        end))
+
+        _kbFrame = f
+        _kbContainer = cont
+    end
+
+    local function _refreshKeybindHud()
+        if not _kbFrame or not _kbFrame.Parent then return end
+        local count = 0
+        for i = 1, #_allKeyPickers do
+            local cl = _allKeyPickers[i]._hudLabel
+            if cl and cl.Visible then
+                count = count + 1
+            end
+        end
+        _kbFrame.Visible = (count > 0)
+        _kbFrame.Size = UDim2.new(0, 210, 0, count * 18 + 30)
+    end
+
+    local function _isPointInFrame(frame, pos)
+        if not frame or not frame.Visible then return false end
+        local ap = frame.AbsolutePosition
+        local as = frame.AbsoluteSize
+        return pos.X >= ap.X and pos.X <= (ap.X + as.X) and pos.Y >= ap.Y and pos.Y <= (ap.Y + as.Y)
+    end
+
+    local function _releaseAllHeld()
+        for i = 1, #_allKeyPickers do
+            local kp = _allKeyPickers[i]
+            if kp.Mode == "Hold" and kp._held then
+                kp._held = false
+                kp.Toggled = false
+                kp:DoClick()
+                kp:Update()
+            end
+        end
+    end
+
+    Library:GiveSignal(_RealUIS.WindowFocusReleased:Connect(_releaseAllHeld))
+    Library:GiveSignal(_RealUIS.TextBoxFocused:Connect(_releaseAllHeld))
+
+    Library:GiveSignal(_RealUIS.InputBegan:Connect(function(Input)
+        _fixId()
+        if Library.Unloaded then return end
+        local uType = Input.UserInputType
+
+        if _openModeSelect and _openModeSelect.Visible and (uType == Enum.UserInputType.MouseButton1 or uType == Enum.UserInputType.MouseButton2) then
+            if not _isPointInFrame(_openModeSelect, Input.Position) and not (_openModeSelectOwner and _isPointInFrame(_openModeSelectOwner, Input.Position)) then
+                _openModeSelect.Visible = false
+                _openModeSelect = nil
+                _openModeSelectOwner = nil
             end
         end
 
-        task.delay(dur, _dismiss)
-    end)
-end
-
-local function _playStarSound(kind)
-    if not (StarHubUI.Settings and StarHubUI.Settings.SoundEnabled) then return end
-    local map = {
-        Click     = { id = "rbxassetid://6895079853", pitch = 1.10, vol = 0.32 },
-        ToggleOn  = { id = "rbxassetid://6895079853", pitch = 1.40, vol = 0.35 },
-        ToggleOff = { id = "rbxassetid://6895079853", pitch = 0.88, vol = 0.28 },
-        Dropdown  = { id = "rbxassetid://6895079853", pitch = 1.00, vol = 0.30 },
-    }
-    local sfx = map[kind] or map.Click
-    pcall(function()
-        local s = Instance.new("Sound")
-        s.SoundId = sfx.id
-        s.Volume = sfx.vol * (StarHubUI.Settings.SoundVolume or 0.55)
-        s.PlaybackSpeed = sfx.pitch
-        s.Parent = SoundService
-        s.Ended:Connect(function() s:Destroy() end)
-        task.delay(1.5, function() if s and s.Parent then s:Destroy() end end)
-        s:Play()
-    end)
-end
-
--- ========== KEYBIND HUD & GLOBAL DISPATCHER ==========
-local _allKeyPickers = {}
-local _activePickingKP = nil
-local _openModeSelect = nil
-local _kbFrame, _kbContainer = nil, nil
-
-local function _ensureKeybindHud()
-    if _kbFrame and _kbFrame.Parent then return end
-    if not Library.ScreenGui then return end
-    local f = Instance.new("Frame")
-    f.Name = "KETY_KeybindHud"
-    f.Size = UDim2.new(0, 210, 0, 28)
-    f.Position = UDim2.new(0, 18, 0.5, -60)
-    f.BackgroundColor3 = _getColors().Background
-    f.BackgroundTransparency = 0.1
-    f.BorderSizePixel = 0
-    f.Visible = false
-    f.ZIndex = 40
-    f.Parent = Library.ScreenGui
-    Instance.new("UICorner", f).CornerRadius = UDim.new(0, 10)
-    local st = Instance.new("UIStroke", f)
-    st.Color = _getColors().Border
-    st.Thickness = 1
-
-    local hdr = Instance.new("TextLabel", f)
-    hdr.Size = UDim2.new(1, -16, 0, 22)
-    hdr.Position = UDim2.new(0, 10, 0, 2)
-    hdr.BackgroundTransparency = 1
-    hdr.Font = Enum.Font.GothamBold
-    hdr.TextSize = 10
-    hdr.TextColor3 = _getColors().TextTitle
-    hdr.TextXAlignment = Enum.TextXAlignment.Left
-    hdr.Text = "KEYBINDS"
-    hdr.ZIndex = 41
-
-    local cont = Instance.new("Frame", f)
-    cont.Size = UDim2.new(1, -16, 0, 0)
-    cont.Position = UDim2.new(0, 8, 0, 24)
-    cont.BackgroundTransparency = 1
-    cont.AutomaticSize = Enum.AutomaticSize.Y
-    cont.ZIndex = 41
-    local lay = Instance.new("UIListLayout", cont)
-    lay.SortOrder = Enum.SortOrder.LayoutOrder
-    lay.Padding = UDim.new(0, 2)
-
-    local dragging, dragStart, startPos = false, nil, nil
-    f.InputBegan:Connect(function(inp)
-        if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
-            dragging = true
-            dragStart = inp.Position
-            startPos = f.Position
-        end
-    end)
-    Library:GiveSignal(_RealUIS.InputEnded:Connect(function(inp)
-        if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
-            dragging = false
-        end
-    end))
-    Library:GiveSignal(_RealUIS.InputChanged:Connect(function(inp)
-        if dragging and (inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch) then
-            local delta = inp.Position - dragStart
-            f.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
-        end
-    end))
-
-    _themeRefreshers[#_themeRefreshers + 1] = function(c)
-        if f.Parent then
-            f.BackgroundColor3 = c.Background
-            st.Color = c.Border
-            hdr.TextColor3 = c.TextTitle
-        end
-    end
-
-    _kbFrame = f
-    _kbContainer = cont
-end
-
-local function _refreshKeybindHud()
-    if not _kbFrame or not _kbFrame.Parent then return end
-    local count = 0
-    for i = 1, #_allKeyPickers do
-        local cl = _allKeyPickers[i]._hudLabel
-        if cl and cl.Visible then
-            count = count + 1
-        end
-    end
-    _kbFrame.Visible = (count > 0)
-    _kbFrame.Size = UDim2.new(0, 210, 0, count * 18 + 30)
-end
-
-local function _isPointInFrame(frame, pos)
-    if not frame or not frame.Visible then return false end
-    local ap = frame.AbsolutePosition
-    local as = frame.AbsoluteSize
-    return pos.X >= ap.X and pos.X <= (ap.X + as.X) and pos.Y >= ap.Y and pos.Y <= (ap.Y + as.Y)
-end
-
-Library:GiveSignal(_RealUIS.InputBegan:Connect(function(Input, GameProcessedEvent)
-    _fixId()
-    if Library.Unloaded then return end
-    local uType = Input.UserInputType
-
-    if _openModeSelect and _openModeSelect.Visible and (uType == Enum.UserInputType.MouseButton1 or uType == Enum.UserInputType.MouseButton2) then
-        if not _isPointInFrame(_openModeSelect, Input.Position) then
-            _openModeSelect.Visible = false
-            _openModeSelect = nil
-        end
-    end
-
-    if _activePickingKP then
-        local kp = _activePickingKP
-        if not kp._picking then
-            _activePickingKP = nil
-            return
-        end
-        if uType == Enum.UserInputType.MouseButton1 then
-            kp._picking = false
-            _activePickingKP = nil
-            kp:SetValue({ "None", kp.Mode, {} })
-            Library:SafeCallback(kp.ChangedCallback, "None")
-            Library:SafeCallback(kp.Changed, "None")
-            return
-        elseif uType == Enum.UserInputType.MouseButton2 then
-            if kp.DisplayFrame and _isPointInFrame(kp.DisplayFrame, Input.Position) then
-                kp._picking = false
+        if _activePickingKP then
+            local kp = _activePickingKP
+            if not kp._picking then
                 _activePickingKP = nil
-                kp:Display()
                 return
             end
-            kp._picking = false
-            _activePickingKP = nil
-            kp:SetValue({ "MB2", kp.Mode, {} })
-            Library:SafeCallback(kp.ChangedCallback, Enum.UserInputType.MouseButton2)
-            Library:SafeCallback(kp.Changed, Enum.UserInputType.MouseButton2)
-            return
-        elseif uType == Enum.UserInputType.MouseButton3 then
-            kp._picking = false
-            _activePickingKP = nil
-            kp:SetValue({ "MB3", kp.Mode, {} })
-            Library:SafeCallback(kp.ChangedCallback, Enum.UserInputType.MouseButton3)
-            Library:SafeCallback(kp.Changed, Enum.UserInputType.MouseButton3)
-            return
-        elseif uType == Enum.UserInputType.Keyboard then
-            local kc = Input.KeyCode
-            kp._picking = false
-            _activePickingKP = nil
-            if kc == Enum.KeyCode.Backspace or kc == Enum.KeyCode.Escape or kc == Enum.KeyCode.Delete or kc == Enum.KeyCode.Unknown then
-                kp:SetValue({ "None", kp.Mode, {} })
-                Library:SafeCallback(kp.ChangedCallback, "None")
-                Library:SafeCallback(kp.Changed, "None")
-            else
-                kp:SetValue({ kc.Name, kp.Mode, {} })
-                Library:SafeCallback(kp.ChangedCallback, kc)
-                Library:SafeCallback(kp.Changed, kc)
+            if uType == Enum.UserInputType.MouseButton1 then
+                if kp.DisplayFrame and _isPointInFrame(kp.DisplayFrame, Input.Position) then
+                    return
+                end
+                kp._picking = false
+                _activePickingKP = nil
+                kp:SetValue({ "MB1", kp.Mode, {} })
+                Library:SafeCallback(kp.ChangedCallback, Enum.UserInputType.MouseButton1)
+                Library:SafeCallback(kp.Changed, Enum.UserInputType.MouseButton1)
+                return
+            elseif uType == Enum.UserInputType.MouseButton2 then
+                if kp.DisplayFrame and _isPointInFrame(kp.DisplayFrame, Input.Position) then
+                    kp._picking = false
+                    _activePickingKP = nil
+                    kp:Display()
+                    return
+                end
+                kp._picking = false
+                _activePickingKP = nil
+                kp:SetValue({ "MB2", kp.Mode, {} })
+                Library:SafeCallback(kp.ChangedCallback, Enum.UserInputType.MouseButton2)
+                Library:SafeCallback(kp.Changed, Enum.UserInputType.MouseButton2)
+                return
+            elseif uType == Enum.UserInputType.MouseButton3 then
+                kp._picking = false
+                _activePickingKP = nil
+                kp:SetValue({ "MB3", kp.Mode, {} })
+                Library:SafeCallback(kp.ChangedCallback, Enum.UserInputType.MouseButton3)
+                Library:SafeCallback(kp.Changed, Enum.UserInputType.MouseButton3)
+                return
+            elseif uType == Enum.UserInputType.Keyboard then
+                local kc = Input.KeyCode
+                kp._picking = false
+                _activePickingKP = nil
+                if kc == Enum.KeyCode.Backspace or kc == Enum.KeyCode.Escape or kc == Enum.KeyCode.Delete or kc == Enum.KeyCode.Unknown then
+                    kp:SetValue({ "None", kp.Mode, {} })
+                    Library:SafeCallback(kp.ChangedCallback, "None")
+                    Library:SafeCallback(kp.Changed, "None")
+                else
+                    kp:SetValue({ kc.Name, kp.Mode, {} })
+                    Library:SafeCallback(kp.ChangedCallback, kc)
+                    Library:SafeCallback(kp.Changed, kc)
+                end
+                return
             end
             return
         end
-        return
-    end
 
-    local keyName = nil
-    if uType == Enum.UserInputType.Keyboard then
-        local kc = Input.KeyCode
-        if kc and kc ~= Enum.KeyCode.Unknown then keyName = kc.Name end
-    elseif uType == Enum.UserInputType.MouseButton2 then
-        keyName = "MB2"
-    elseif uType == Enum.UserInputType.MouseButton3 then
-        keyName = "MB3"
-    else
-        return
-    end
-    if not keyName then return end
+        if _RealUIS:GetFocusedTextBox() then return end
+        local keyName = nil
+        if uType == Enum.UserInputType.Keyboard then
+            local kc = Input.KeyCode
+            if kc and kc ~= Enum.KeyCode.Unknown then keyName = kc.Name end
+        elseif uType == Enum.UserInputType.MouseButton1 then
+            keyName = "MB1"
+        elseif uType == Enum.UserInputType.MouseButton2 then
+            keyName = "MB2"
+        elseif uType == Enum.UserInputType.MouseButton3 then
+            keyName = "MB3"
+        else
+            return
+        end
+        if not keyName then return end
 
-    for i = 1, #_allKeyPickers do
-        local kp = _allKeyPickers[i]
-        if kp.Value == keyName and not kp._picking then
-            if not GameProcessedEvent or kp.AllowGameProcessed then
+        local hasMatch = false
+        for i = 1, #_allKeyPickers do
+            local kp = _allKeyPickers[i]
+            if kp.Value == keyName and not kp._picking then
+                hasMatch = true
+                break
+            end
+        end
+        if not hasMatch then return end
+
+        if uType == Enum.UserInputType.MouseButton1 or uType == Enum.UserInputType.MouseButton2 then
+            if _openModeSelect and _openModeSelect.Visible and _isPointInFrame(_openModeSelect, Input.Position) then
+                return
+            end
+            for i = 1, #_allKeyPickers do
+                local df = _allKeyPickers[i].DisplayFrame
+                if df and _isPointInFrame(df, Input.Position) then
+                    return
+                end
+            end
+            if Library.ScreenGui then
+                for _, ch in ipairs(Library.ScreenGui:GetChildren()) do
+                    if ch:IsA("GuiObject") and ch.Visible and ch.BackgroundTransparency < 1 and ch.AbsoluteSize.X > 0 and ch.AbsoluteSize.Y > 0 and _isPointInFrame(ch, Input.Position) then
+                        return
+                    end
+                end
+            end
+        end
+
+        for i = 1, #_allKeyPickers do
+            local kp = _allKeyPickers[i]
+            if kp.Value == keyName and not kp._picking then
                 if kp.Mode == "Toggle" then
                     kp.Toggled = not kp.Toggled
                     kp:DoClick()
                     kp:Update()
                 elseif kp.Mode == "Hold" then
+                    if not kp._held then
+                        kp._held = true
+                        kp.Toggled = true
+                        kp:DoClick()
+                        kp:Update()
+                    end
+                end
+            end
+        end
+    end))
+
+    Library:GiveSignal(_RealUIS.InputEnded:Connect(function(Input)
+        _fixId()
+        if Library.Unloaded or _activePickingKP then return end
+        local uType = Input.UserInputType
+        local keyName = nil
+        if uType == Enum.UserInputType.Keyboard then
+            local kc = Input.KeyCode
+            if kc and kc ~= Enum.KeyCode.Unknown then keyName = kc.Name end
+        elseif uType == Enum.UserInputType.MouseButton1 then
+            keyName = "MB1"
+        elseif uType == Enum.UserInputType.MouseButton2 then
+            keyName = "MB2"
+        elseif uType == Enum.UserInputType.MouseButton3 then
+            keyName = "MB3"
+        else
+            return
+        end
+        if not keyName then return end
+
+        for i = 1, #_allKeyPickers do
+            local kp = _allKeyPickers[i]
+            if kp.Mode == "Hold" and kp.Value == keyName and not kp._picking then
+                if kp._held then
+                    kp._held = false
+                    kp.Toggled = false
+                    kp:DoClick()
                     kp:Update()
                 end
             end
         end
-    end
-end))
+    end))
 
-Library:GiveSignal(_RealUIS.InputEnded:Connect(function(Input)
-    _fixId()
-    if Library.Unloaded or _activePickingKP then return end
-    local uType = Input.UserInputType
-    local keyName = nil
-    if uType == Enum.UserInputType.Keyboard then
-        local kc = Input.KeyCode
-        if kc and kc ~= Enum.KeyCode.Unknown then keyName = kc.Name end
-    elseif uType == Enum.UserInputType.MouseButton2 then
-        keyName = "MB2"
-    elseif uType == Enum.UserInputType.MouseButton3 then
-        keyName = "MB3"
-    else
-        return
-    end
-    if not keyName then return end
+    local function _attachKeyPicker(parentObj, Idx, Info)
+        Info = Info or {}
+        _ensureKeybindHud()
 
-    for i = 1, #_allKeyPickers do
-        local kp = _allKeyPickers[i]
-        if kp.Mode == "Hold" and kp.Value == keyName and not kp._picking then
-            kp:Update()
+        local defKey = Info.Default
+        if not defKey or defKey == "" or defKey == "Unknown" then
+            defKey = "None"
         end
-    end
-end))
 
-local function _attachKeyPicker(parentObj, Idx, Info)
-    Info = Info or {}
-    _ensureKeybindHud()
+        local KeyPicker = {
+            Value = defKey,
+            Toggled = false,
+            Mode = Info.Mode or "Toggle",
+            Type = "KeyPicker",
+            Callback = Info.Callback or function() end,
+            ChangedCallback = Info.ChangedCallback or function() end,
+            Changed = Info.Changed or function() end,
+            Clicked = nil,
+            SyncToggleState = Info.SyncToggleState or false,
+            Modifiers = {},
+            AllowGameProcessed = Info.AllowGameProcessed or false,
+            NoUI = Info.NoUI or false,
+            _picking = false,
+            _held = false,
+        }
 
-    local defKey = Info.Default
-    if not defKey or defKey == "" or defKey == "MB1" or defKey == "Unknown" then
-        defKey = "None"
-    end
-
-    local KeyPicker = {
-        Value = defKey,
-        Toggled = false,
-        Mode = Info.Mode or "Toggle",
-        Type = "KeyPicker",
-        Callback = Info.Callback or function() end,
-        ChangedCallback = Info.ChangedCallback or function() end,
-        Changed = Info.Changed or function() end,
-        Clicked = nil,
-        SyncToggleState = Info.SyncToggleState or false,
-        Modifiers = {},
-        AllowGameProcessed = Info.AllowGameProcessed or false,
-        NoUI = Info.NoUI or false,
-        _picking = false,
-    }
-
-    if KeyPicker.SyncToggleState then
-        Info.Modes = { "Toggle", "Hold" }
-        if KeyPicker.Mode ~= "Hold" then
-            KeyPicker.Mode = "Toggle"
-        end
-    end
-
-    local c = _getColors()
-    local PickBtn = Instance.new("TextButton")
-    PickBtn.Name = "KeyPicker_" .. tostring(Idx)
-    PickBtn.Size = UDim2.new(0, 38, 0, 18)
-    PickBtn.AnchorPoint = Vector2.new(1, 0.5)
-    PickBtn.BackgroundColor3 = c.SubBox
-    PickBtn.Font = Enum.Font.GothamBold
-    PickBtn.TextSize = 9
-    PickBtn.TextColor3 = c.TextBody
-    PickBtn.Text = defKey
-    PickBtn.AutoButtonColor = false
-    PickBtn.ZIndex = 4
-    PickBtn.Parent = parentObj._row
-    Instance.new("UICorner", PickBtn).CornerRadius = UDim.new(0, 6)
-    local pStroke = Instance.new("UIStroke", PickBtn)
-    pStroke.Color = c.Border
-    pStroke.Thickness = 1
-
-    local Modes = Info.Modes or { "Always", "Toggle", "Hold" }
-    local ModeSelectOuter = Instance.new("Frame")
-    ModeSelectOuter.Name = "ModePopup_" .. tostring(Idx)
-    ModeSelectOuter.Size = UDim2.new(0, 82, 0, (#Modes + 1) * 20 + 6)
-    ModeSelectOuter.BackgroundColor3 = c.Box
-    ModeSelectOuter.BorderSizePixel = 0
-    ModeSelectOuter.Visible = false
-    ModeSelectOuter.ZIndex = 300
-    ModeSelectOuter.Parent = Library.ScreenGui
-    Instance.new("UICorner", ModeSelectOuter).CornerRadius = UDim.new(0, 8)
-    local msStroke = Instance.new("UIStroke", ModeSelectOuter)
-    msStroke.Color = c.Border
-    msStroke.Thickness = 1
-    local msLay = Instance.new("UIListLayout", ModeSelectOuter)
-    msLay.SortOrder = Enum.SortOrder.LayoutOrder
-    msLay.Padding = UDim.new(0, 2)
-    local msPad = Instance.new("UIPadding", ModeSelectOuter)
-    msPad.PaddingTop = UDim.new(0, 3)
-    msPad.PaddingBottom = UDim.new(0, 3)
-    msPad.PaddingLeft = UDim.new(0, 4)
-    msPad.PaddingRight = UDim.new(0, 4)
-
-    local function _updateModePos()
-        if not ModeSelectOuter.Visible or not Library.ScreenGui then return end
-        local ap = PickBtn.AbsolutePosition - Library.ScreenGui.AbsolutePosition
-        local as = PickBtn.AbsoluteSize
-        local vp = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(1280, 720)
-        local x = math.clamp(ap.X + as.X + 4, 4, math.max(4, vp.X - 90))
-        local y = math.clamp(ap.Y, 4, math.max(4, vp.Y - ModeSelectOuter.AbsoluteSize.Y - 4))
-        ModeSelectOuter.Position = UDim2.fromOffset(x, y)
-    end
-
-    local ModeButtons = {}
-    for _, Mode in ipairs(Modes) do
-        local btn = Instance.new("TextButton", ModeSelectOuter)
-        btn.Size = UDim2.new(1, 0, 0, 18)
-        btn.BackgroundTransparency = 1
-        btn.Font = Enum.Font.GothamMedium
-        btn.TextSize = 9.5
-        btn.Text = Mode
-        btn.TextColor3 = (Mode == KeyPicker.Mode) and c.Accent or c.TextBody
-        btn.ZIndex = 301
-        ModeButtons[Mode] = btn
-
-        btn.MouseButton1Click:Connect(function()
-            _playStarSound("Click")
-            KeyPicker.Mode = Mode
-            local curC = _getColors()
-            for m, b in pairs(ModeButtons) do
-                b.TextColor3 = (m == Mode) and curC.Accent or curC.TextBody
+        if KeyPicker.SyncToggleState then
+            Info.Modes = { "Toggle", "Hold" }
+            if KeyPicker.Mode ~= "Hold" then
+                KeyPicker.Mode = "Toggle"
             end
-            ModeSelectOuter.Visible = false
-            if _openModeSelect == ModeSelectOuter then _openModeSelect = nil end
-            KeyPicker:Update()
-        end)
-    end
+        end
 
-    local UnbindBtn = Instance.new("TextButton", ModeSelectOuter)
-    UnbindBtn.Size = UDim2.new(1, 0, 0, 18)
-    UnbindBtn.BackgroundTransparency = 1
-    UnbindBtn.Font = Enum.Font.GothamMedium
-    UnbindBtn.TextSize = 9.5
-    UnbindBtn.Text = "Unbind Key"
-    UnbindBtn.TextColor3 = c.TextDim
-    UnbindBtn.ZIndex = 301
-    UnbindBtn.MouseButton1Click:Connect(function()
-        _playStarSound("Click")
-        if _activePickingKP == KeyPicker then _activePickingKP = nil end
-        KeyPicker._picking = false
+        local PickBtn = Instance.new("TextButton")
+        PickBtn.Name = "KeyPicker_" .. tostring(Idx)
+        PickBtn.Size = UDim2.new(0, 40, 0, 20)
+        PickBtn.AnchorPoint = Vector2.new(1, 0.5)
+        PickBtn.Position = UDim2.new(1, parentObj.Type == "Toggle" and -64 or -10, 0.5, 0)
+        PickBtn.BackgroundColor3 = Color3.fromRGB(32, 30, 38)
+        PickBtn.Font = Enum.Font.GothamBold
+        PickBtn.TextSize = 10
+        PickBtn.TextColor3 = Color3.fromRGB(220, 220, 230)
+        PickBtn.Text = defKey
+        PickBtn.AutoButtonColor = false
+        PickBtn.ZIndex = 12
+        if parentObj._row then
+            PickBtn.Parent = parentObj._row
+        end
+        Instance.new("UICorner", PickBtn).CornerRadius = UDim.new(0, 6)
+        local pStroke = Instance.new("UIStroke", PickBtn)
+        pStroke.Color = Color3.fromRGB(72, 68, 86)
+        pStroke.Thickness = 1
+
+        local Modes = Info.Modes or { "Toggle", "Hold" }
+        local ModeSelectOuter = Instance.new("Frame")
+        ModeSelectOuter.Name = "ModePopup_" .. tostring(Idx)
+        ModeSelectOuter.Size = UDim2.new(0, 82, 0, (#Modes + 1) * 20 + 6)
+        ModeSelectOuter.BackgroundColor3 = Color3.fromRGB(24, 24, 30)
+        ModeSelectOuter.BorderSizePixel = 0
         ModeSelectOuter.Visible = false
-        if _openModeSelect == ModeSelectOuter then _openModeSelect = nil end
-        KeyPicker:SetValue({ "None", KeyPicker.Mode or "Toggle", {} })
-        Library:SafeCallback(KeyPicker.ChangedCallback, "None")
-        Library:SafeCallback(KeyPicker.Changed, "None")
-    end)
+        ModeSelectOuter.ZIndex = 300
+        ModeSelectOuter.Parent = Library.ScreenGui
+        Instance.new("UICorner", ModeSelectOuter).CornerRadius = UDim.new(0, 8)
+        local msStroke = Instance.new("UIStroke", ModeSelectOuter)
+        msStroke.Color = Color3.fromRGB(72, 68, 86)
+        msStroke.Thickness = 1
+        local msLay = Instance.new("UIListLayout", ModeSelectOuter)
+        msLay.SortOrder = Enum.SortOrder.LayoutOrder
+        msLay.Padding = UDim.new(0, 2)
+        local msPad = Instance.new("UIPadding", ModeSelectOuter)
+        msPad.PaddingTop = UDim.new(0, 3)
+        msPad.PaddingBottom = UDim.new(0, 3)
+        msPad.PaddingLeft = UDim.new(0, 4)
+        msPad.PaddingRight = UDim.new(0, 4)
 
-    local HudLabel = Instance.new("TextLabel", _kbContainer)
-    HudLabel.Size = UDim2.new(1, 0, 0, 16)
-    HudLabel.BackgroundTransparency = 1
-    HudLabel.Font = Enum.Font.GothamMedium
-    HudLabel.TextSize = 10
-    HudLabel.TextXAlignment = Enum.TextXAlignment.Left
-    HudLabel.TextColor3 = c.TextBody
-    HudLabel.Visible = false
-    HudLabel.ZIndex = 42
-    KeyPicker._hudLabel = HudLabel
-
-    _themeRefreshers[#_themeRefreshers + 1] = function(col)
-        if PickBtn.Parent then
-            PickBtn.BackgroundColor3 = col.SubBox
-            pStroke.Color = col.Border
-            PickBtn.TextColor3 = col.TextBody
+        local function _updateModePos()
+            if not ModeSelectOuter.Visible or not Library.ScreenGui then return end
+            local ap = PickBtn.AbsolutePosition - Library.ScreenGui.AbsolutePosition
+            local as = PickBtn.AbsoluteSize
+            local vp = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(1280, 720)
+            local x = math.clamp(ap.X + as.X + 4, 4, math.max(4, vp.X - 90))
+            local y = math.clamp(ap.Y, 4, math.max(4, vp.Y - ModeSelectOuter.AbsoluteSize.Y - 4))
+            ModeSelectOuter.Position = UDim2.fromOffset(x, y)
         end
-        if ModeSelectOuter.Parent then
-            ModeSelectOuter.BackgroundColor3 = col.Box
-            msStroke.Color = col.Border
-            UnbindBtn.TextColor3 = col.TextDim
-            for m, b in pairs(ModeButtons) do
-                b.TextColor3 = (m == KeyPicker.Mode) and col.Accent or col.TextBody
+
+        local ModeButtons = {}
+        for _, Mode in ipairs(Modes) do
+            local btn = Instance.new("TextButton", ModeSelectOuter)
+            btn.Size = UDim2.new(1, 0, 0, 18)
+            btn.BackgroundTransparency = 1
+            btn.Font = Enum.Font.GothamMedium
+            btn.TextSize = 10
+            btn.Text = Mode
+            btn.TextColor3 = (Mode == KeyPicker.Mode) and Color3.fromRGB(123, 201, 201) or Color3.fromRGB(220, 220, 230)
+            btn.ZIndex = 301
+            ModeButtons[Mode] = btn
+
+            btn.MouseButton1Click:Connect(function()
+                KeyPicker.Mode = Mode
+                KeyPicker._held = false
+                if Mode == "Hold" then KeyPicker.Toggled = false end
+                for m, b in pairs(ModeButtons) do
+                    b.TextColor3 = (m == Mode) and Color3.fromRGB(123, 201, 201) or Color3.fromRGB(220, 220, 230)
+                end
+                ModeSelectOuter.Visible = false
+                if _openModeSelect == ModeSelectOuter then
+                    _openModeSelect = nil
+                    _openModeSelectOwner = nil
+                end
+                KeyPicker:Update()
+            end)
+        end
+
+        local UnbindBtn = Instance.new("TextButton", ModeSelectOuter)
+        UnbindBtn.Size = UDim2.new(1, 0, 0, 18)
+        UnbindBtn.BackgroundTransparency = 1
+        UnbindBtn.Font = Enum.Font.GothamMedium
+        UnbindBtn.TextSize = 10
+        UnbindBtn.Text = "Unbind Key"
+        UnbindBtn.TextColor3 = Color3.fromRGB(160, 155, 170)
+        UnbindBtn.ZIndex = 301
+        UnbindBtn.MouseButton1Click:Connect(function()
+            if _activePickingKP == KeyPicker then _activePickingKP = nil end
+            KeyPicker._picking = false
+            ModeSelectOuter.Visible = false
+            if _openModeSelect == ModeSelectOuter then
+                _openModeSelect = nil
+                _openModeSelectOwner = nil
             end
+            KeyPicker:SetValue({ "None", KeyPicker.Mode or "Toggle", {} })
+            Library:SafeCallback(KeyPicker.ChangedCallback, "None")
+            Library:SafeCallback(KeyPicker.Changed, "None")
+        end)
+
+        local HudLabel = Instance.new("TextLabel", _kbContainer)
+        HudLabel.Size = UDim2.new(1, 0, 0, 16)
+        HudLabel.BackgroundTransparency = 1
+        HudLabel.Font = Enum.Font.GothamMedium
+        HudLabel.TextSize = 10
+        HudLabel.TextXAlignment = Enum.TextXAlignment.Left
+        HudLabel.TextColor3 = Color3.fromRGB(220, 220, 230)
+        HudLabel.Visible = false
+        HudLabel.ZIndex = 42
+        KeyPicker._hudLabel = HudLabel
+
+        function KeyPicker:Display(customText)
+            _fixId()
+            if Library.Unloaded then return end
+            local txt = customText or (KeyPicker._picking and "...") or tostring(KeyPicker.Value or "None")
+            if txt == "" or txt == "Unknown" then txt = "None" end
+            PickBtn.Text = txt
+            local w = math.max(38, #txt * 6 + 14)
+            PickBtn.Size = UDim2.new(0, w, 0, 20)
         end
-    end
 
-    local addonEntry = { Frame = PickBtn, Width = 38 }
-
-    function KeyPicker:Display(customText)
-        _fixId()
-        if Library.Unloaded then return end
-        local txt = customText or (KeyPicker._picking and "...") or tostring(KeyPicker.Value or "None")
-        if txt == "" or txt == "Unknown" then txt = "None" end
-        PickBtn.Text = txt
-        local w = math.max(36, #txt * 6 + 14)
-        addonEntry.Width = w
-        PickBtn.Size = UDim2.new(0, w, 0, 18)
-        if parentObj._relayoutAddons then parentObj:_relayoutAddons() end
-    end
-
-    function KeyPicker:GetState()
-        if KeyPicker.Mode == "Always" then return true end
-        local k = KeyPicker.Value
-        if not k or k == "None" or k == "Unknown" then
-            if KeyPicker.SyncToggleState and parentObj then
-                return parentObj.Value == true
+        function KeyPicker:GetState()
+            local k = KeyPicker.Value
+            if not k or k == "None" or k == "Unknown" then
+                if KeyPicker.SyncToggleState and parentObj then
+                    return parentObj.Value == true
+                end
+                return KeyPicker.Toggled == true
+            end
+            if KeyPicker.Mode == "Hold" then
+                return KeyPicker._held == true
             end
             return KeyPicker.Toggled == true
         end
-        if KeyPicker.Mode == "Hold" then
-            if k == "MB2" then
-                return _RealUIS:IsMouseButtonPressed(Enum.UserInputType.MouseButton2)
-            elseif k == "MB3" then
-                return _RealUIS:IsMouseButtonPressed(Enum.UserInputType.MouseButton3)
-            else
-                local ok, kc = pcall(function() return Enum.KeyCode[k] end)
-                return ok and kc ~= nil and _RealUIS:IsKeyDown(kc) or false
-            end
-        end
-        return KeyPicker.Toggled == true
-    end
 
-    function KeyPicker:_UpdateKeybindListOnly()
-        _fixId()
-        if Library.Unloaded then return end
-        local k = KeyPicker.Value
-        local hasBound = (k ~= nil and k ~= "" and k ~= "None" and k ~= "Unknown")
-        if KeyPicker.NoUI or not hasBound then
-            if HudLabel.Visible then
-                HudLabel.Visible = false
-                _refreshKeybindHud()
-            end
-            return
-        end
-        local state = (KeyPicker.SyncToggleState and parentObj) and (parentObj.Value == true) or KeyPicker:GetState()
-        HudLabel.Text = string.format("[%s] %s (%s)", tostring(k), Info.Text or Idx, tostring(KeyPicker.Mode or "Toggle"))
-        local curC = _getColors()
-        HudLabel.TextColor3 = state and curC.Accent or curC.TextBody
-        HudLabel.Visible = true
-        _refreshKeybindHud()
-    end
-
-    function KeyPicker:Update()
-        _fixId()
-        if Library.Unloaded then return end
-        local k = KeyPicker.Value
-        local hasBound = (k ~= nil and k ~= "" and k ~= "None" and k ~= "Unknown")
-        if hasBound then
-            local state = KeyPicker:GetState()
-            if KeyPicker.SyncToggleState and parentObj and parentObj.Value ~= state then
-                parentObj:SetValue(state)
-            end
-        elseif KeyPicker.Mode == "Always" then
-            if KeyPicker.SyncToggleState and parentObj and not parentObj.Value then
-                parentObj:SetValue(true)
-            end
-        end
-        KeyPicker:_UpdateKeybindListOnly()
-    end
-
-    function KeyPicker:OnClick(cb) KeyPicker.Clicked = cb end
-    function KeyPicker:OnChanged(cb)
-        KeyPicker.Changed = cb
-        if type(cb) == "function" then Library:SafeCallback(cb, KeyPicker.Value) end
-    end
-    function KeyPicker:DoClick()
-        if parentObj and parentObj.Type == "Toggle" and KeyPicker.SyncToggleState then
-            parentObj:SetValue(KeyPicker.Toggled)
-        end
-        Library:SafeCallback(KeyPicker.Callback, KeyPicker.Toggled)
-        Library:SafeCallback(KeyPicker.Clicked, KeyPicker.Toggled)
-    end
-
-    function KeyPicker:SetValue(Data)
-        _fixId()
-        if type(Data) ~= "table" then return end
-        local Key, Mode, Modifiers = Data[1], Data[2], Data[3]
-        if Key == nil or Key == "" or Key == "None" or Key == "Unknown" or Key == "MB1" or Key == "Backspace" or Key == "Escape" or Key == "Delete" then
-            KeyPicker.Value = "None"
-            KeyPicker.Modifiers = {}
-        else
-            KeyPicker.Value = tostring(Key)
-            KeyPicker.Modifiers = type(Modifiers) == "table" and Modifiers or {}
-        end
-        KeyPicker.DisplayValue = KeyPicker.Value
-        if Mode and ModeButtons[Mode] then
-            KeyPicker.Mode = Mode
-            local curC = _getColors()
-            for m, b in pairs(ModeButtons) do
-                b.TextColor3 = (m == Mode) and curC.Accent or curC.TextBody
-            end
-        end
-        KeyPicker:Display()
-        KeyPicker:Update()
-    end
-
-    PickBtn.InputBegan:Connect(function(Input)
-        _fixId()
-        if Input.UserInputType == Enum.UserInputType.MouseButton1 then
-            _playStarSound("Click")
-            if KeyPicker._picking then
-                KeyPicker._picking = false
-                if _activePickingKP == KeyPicker then _activePickingKP = nil end
-                KeyPicker:SetValue({ "None", KeyPicker.Mode, {} })
-                Library:SafeCallback(KeyPicker.ChangedCallback, "None")
-                Library:SafeCallback(KeyPicker.Changed, "None")
+        function KeyPicker:_UpdateKeybindListOnly()
+            _fixId()
+            if Library.Unloaded then return end
+            local k = KeyPicker.Value
+            local hasBound = (k ~= nil and k ~= "" and k ~= "None" and k ~= "Unknown")
+            if KeyPicker.NoUI or not hasBound then
+                if HudLabel.Visible then
+                    HudLabel.Visible = false
+                    _refreshKeybindHud()
+                end
                 return
             end
-            if _activePickingKP and _activePickingKP ~= KeyPicker then
-                _activePickingKP._picking = false
-                _activePickingKP:Display()
-            end
-            ModeSelectOuter.Visible = false
-            if _openModeSelect == ModeSelectOuter then _openModeSelect = nil end
-            KeyPicker._picking = true
-            KeyPicker:Display()
-            task.delay(0.05, function()
-                if KeyPicker._picking then _activePickingKP = KeyPicker end
-            end)
-        elseif Input.UserInputType == Enum.UserInputType.MouseButton2 then
-            _playStarSound("Click")
-            if KeyPicker._picking then
-                KeyPicker._picking = false
-                if _activePickingKP == KeyPicker then _activePickingKP = nil end
-                KeyPicker:Display()
-            end
-            if _openModeSelect and _openModeSelect ~= ModeSelectOuter then
-                _openModeSelect.Visible = false
-            end
-            ModeSelectOuter.Visible = not ModeSelectOuter.Visible
-            if ModeSelectOuter.Visible then
-                _openModeSelect = ModeSelectOuter
-                _updateModePos()
-            elseif _openModeSelect == ModeSelectOuter then
-                _openModeSelect = nil
-            end
+            local state = (KeyPicker.SyncToggleState and parentObj) and (parentObj.Value == true) or KeyPicker:GetState()
+            HudLabel.Text = string.format("[%s] %s (%s)", tostring(k), Info.Text or Idx, tostring(KeyPicker.Mode or "Toggle"))
+            HudLabel.TextColor3 = state and Color3.fromRGB(123, 201, 201) or Color3.fromRGB(210, 210, 220)
+            HudLabel.Visible = true
+            _refreshKeybindHud()
         end
-    end)
 
-    KeyPicker.DisplayFrame = PickBtn
-    KeyPicker.DisplayValue = KeyPicker.Value
-    KeyPicker.Default = KeyPicker.Value
-    KeyPicker.DefaultModifiers = {}
-
-    parentObj.Addons[#parentObj.Addons + 1] = KeyPicker
-    parentObj._addonWidgets[#parentObj._addonWidgets + 1] = addonEntry
-    if parentObj._relayoutAddons then parentObj:_relayoutAddons() end
-    if Idx then Options[Idx] = KeyPicker end
-    _allKeyPickers[#_allKeyPickers + 1] = KeyPicker
-
-    KeyPicker:Display()
-    KeyPicker:_UpdateKeybindListOnly()
-    return parentObj
-end
-
-local function _attachColorPicker(parentObj, Idx, Info)
-    Info = Info or {}
-    local defCol = Info.Default or Color3.new(1, 1, 1)
-    local cpTitle = Info.Title or Idx or "Colorpicker"
-
-    local swatch = Instance.new("TextButton")
-    swatch.Name = "ColorPicker_" .. tostring(Idx)
-    swatch.Size = UDim2.new(0, 18, 0, 18)
-    swatch.AnchorPoint = Vector2.new(1, 0.5)
-    swatch.BackgroundColor3 = defCol
-    swatch.Text = ""
-    swatch.AutoButtonColor = false
-    swatch.ZIndex = 4
-    swatch.Parent = parentObj._row
-    Instance.new("UICorner", swatch).CornerRadius = UDim.new(1, 0)
-    local st = Instance.new("UIStroke", swatch)
-    st.Color = Color3.fromRGB(255, 255, 255)
-    st.Thickness = 1
-    st.Transparency = 0.4
-
-    local ColorPicker = {
-        Value = defCol,
-        Transparency = Info.Transparency or 0,
-        Type = "ColorPicker",
-        Title = cpTitle,
-        Callback = Info.Callback or function() end,
-        Changed = nil,
-    }
-
-    function ColorPicker:SetValueRGB(col, trans)
-        if typeof(col) ~= "Color3" then return end
-        ColorPicker.Value = col
-        if trans ~= nil then ColorPicker.Transparency = trans end
-        swatch.BackgroundColor3 = col
-        Library:SafeCallback(ColorPicker.Callback, col)
-        Library:SafeCallback(ColorPicker.Changed, col)
-    end
-
-    function ColorPicker:SetValue(hsv)
-        if typeof(hsv) == "Color3" then
-            ColorPicker:SetValueRGB(hsv)
-        elseif type(hsv) == "table" and hsv[1] and hsv[2] and hsv[3] then
-            ColorPicker:SetValueRGB(Color3.fromHSV(hsv[1], hsv[2], hsv[3]))
-        end
-    end
-
-    function ColorPicker:OnChanged(cb)
-        ColorPicker.Changed = cb
-        if type(cb) == "function" then Library:SafeCallback(cb, ColorPicker.Value) end
-    end
-
-    swatch.MouseButton1Click:Connect(function()
-        _playStarSound("Click")
-        if _StarWindow and _StarWindow.OpenColorPicker then
-            _StarWindow:OpenColorPicker(ColorPicker.Value, function(newCol)
-                ColorPicker:SetValueRGB(newCol)
-            end, cpTitle)
-        end
-    end)
-
-    parentObj.Addons[#parentObj.Addons + 1] = ColorPicker
-    parentObj._addonWidgets[#parentObj._addonWidgets + 1] = { Frame = swatch, Width = 18 }
-    if parentObj._relayoutAddons then parentObj:_relayoutAddons() end
-    if Idx then Options[Idx] = ColorPicker end
-    return parentObj
-end
-
-local function _makeContainerWrapper(starBox, starWin, depParentFrame)
-    local Box = {}
-    local starContainer = starBox.Container
-
-    local function _reparentIfDep(row)
-        if depParentFrame and row then
-            row.Parent = depParentFrame
-        end
-    end
-
-    local function _addSearch(row, text)
-        if starWin and starWin.AllSearchableItems and row and text and text ~= "" then
-            table.insert(starWin.AllSearchableItems, {
-                Frame = row,
-                SearchText = string.lower(tostring(text)),
-            })
-        end
-    end
-
-    function Box:AddToggle(Idx, Info)
-        Info = Info or {}
-        local initVal = (Info.Default == true)
-        local Toggle = {
-            Value = initVal,
-            Type = "Toggle",
-            Callback = Info.Callback or function() end,
-            Changed = nil,
-            Addons = {},
-            _addonWidgets = {},
-        }
-
-        local starTgl = starBox:AddToggle(Info.Text or Idx, Info.Tooltip, initVal, function(newState)
-            newState = not not newState
-            if Toggle.Value == newState then return end
-            Toggle.Value = newState
-            for _, Addon in ipairs(Toggle.Addons) do
-                if Addon.Type == "KeyPicker" and Addon.SyncToggleState then
-                    Addon.Toggled = newState
-                    Addon:_UpdateKeybindListOnly()
+        function KeyPicker:Update()
+            _fixId()
+            if Library.Unloaded then return end
+            local k = KeyPicker.Value
+            local hasBound = (k ~= nil and k ~= "" and k ~= "None" and k ~= "Unknown")
+            if hasBound then
+                local state = KeyPicker:GetState()
+                if KeyPicker.SyncToggleState and parentObj and parentObj.Value ~= state then
+                    parentObj:SetValue(state)
                 end
             end
-            Library:SafeCallback(Toggle.Callback, newState)
-            Library:SafeCallback(Toggle.Changed, newState)
-            Library:UpdateDependencyBoxes()
-        end)
-
-        local children = starContainer:GetChildren()
-        local row = children[#children]
-        if row and row:IsA("Frame") then
-            row.Size = UDim2.new(1, 0, 0, 24)
-            _reparentIfDep(row)
+            KeyPicker:_UpdateKeybindListOnly()
         end
-        Toggle._row = row
 
-        local pill = row and row:FindFirstChildOfClass("TextButton")
-        local textCol = row and row:FindFirstChildOfClass("Frame")
-        Toggle._pill = pill
-        Toggle._textCol = textCol
-
-        function Toggle:_relayoutAddons()
-            local rightOffset = 44
-            for i = #Toggle._addonWidgets, 1, -1 do
-                local item = Toggle._addonWidgets[i]
-                if item and item.Frame and item.Frame.Parent then
-                    item.Frame.Position = UDim2.new(1, -rightOffset, 0.5, 0)
-                    rightOffset = rightOffset + item.Width + 5
-                end
+        function KeyPicker:OnClick(cb) KeyPicker.Clicked = cb end
+        function KeyPicker:OnChanged(cb)
+            KeyPicker.Changed = cb
+            if type(cb) == "function" then Library:SafeCallback(cb, KeyPicker.Value) end
+        end
+        function KeyPicker:DoClick()
+            if parentObj and parentObj.Type == "Toggle" and KeyPicker.SyncToggleState then
+                parentObj:SetValue(KeyPicker.Toggled)
             end
-            if textCol then
-                textCol.Size = UDim2.new(1, -(rightOffset + 4), 0, 0)
-            end
+            Library:SafeCallback(KeyPicker.Callback, KeyPicker.Toggled)
+            Library:SafeCallback(KeyPicker.Clicked, KeyPicker.Toggled)
         end
 
-        function Toggle:SetValue(Bool)
-            Bool = not not Bool
-            if Toggle.Value == Bool then return end
-            starTgl.Set(Bool)
-        end
-
-        function Toggle:OnChanged(cb)
-            Toggle.Changed = cb
-            if type(cb) == "function" then Library:SafeCallback(cb, Toggle.Value) end
-        end
-
-        function Toggle:AddKeyPicker(kpIdx, kpInfo)
-            return _attachKeyPicker(Toggle, kpIdx, kpInfo)
-        end
-
-        function Toggle:AddColorPicker(cpIdx, cpInfo)
-            return _attachColorPicker(Toggle, cpIdx, cpInfo)
-        end
-
-        if Idx then Toggles[Idx] = Toggle end
-        return Toggle
-    end
-
-    function Box:AddSlider(Idx, Info)
-        Info = Info or {}
-        local minV = tonumber(Info.Min) or 0
-        local maxV = tonumber(Info.Max) or 100
-        if maxV <= minV then maxV = minV + 1 end
-        local rounding = tonumber(Info.Rounding) or 0
-        local mult = 10 ^ rounding
-        local steps = math.max(1, math.floor((maxV - minV) * mult + 0.5))
-        local defV = math.clamp(tonumber(Info.Default) or minV, minV, maxV)
-        if rounding == 0 then
-            defV = math.floor(defV + 0.5)
-        else
-            defV = math.floor(defV * mult + 0.5) / mult
-        end
-        local initStep = math.floor((defV - minV) * mult + 0.5)
-        local suffix = Info.Suffix or ""
-
-        local function _fmt(v)
-            local s = (rounding <= 0) and tostring(math.floor(v + 0.5)) or string.format("%." .. rounding .. "f", v)
-            if suffix ~= "" then
-                return s .. " " .. suffix
-            end
-            return s
-        end
-
-        local Slider = {
-            Value = defV,
-            Min = minV,
-            Max = maxV,
-            Rounding = rounding,
-            Type = "Slider",
-            Callback = Info.Callback or function() end,
-            Changed = nil,
-        }
-
-        local valLbl = nil
-        local starSld = starBox:AddSlider(Info.Text or Idx, 0, steps, initStep, suffix, function(stepInt)
-            if type(stepInt) ~= "number" or stepInt ~= stepInt then return end
-            local real = math.clamp(minV + (stepInt / mult), minV, maxV)
-            if rounding <= 0 then
-                real = math.floor(real + 0.5)
+        function KeyPicker:SetValue(Data)
+            _fixId()
+            if type(Data) ~= "table" then return end
+            local Key, Mode, Modifiers = Data[1], Data[2], Data[3]
+            KeyPicker._held = false
+            if Key == nil or Key == "" or Key == "None" or Key == "Unknown" or Key == "Backspace" or Key == "Escape" or Key == "Delete" then
+                KeyPicker.Value = "None"
+                KeyPicker.Modifiers = {}
             else
-                real = math.floor(real * mult + 0.5) / mult
+                KeyPicker.Value = tostring(Key)
+                KeyPicker.Modifiers = type(Modifiers) == "table" and Modifiers or {}
             end
-            if valLbl and valLbl.Parent then
-                valLbl.Text = _fmt(real)
+            KeyPicker.DisplayValue = KeyPicker.Value
+            if Mode and ModeButtons[Mode] then
+                KeyPicker.Mode = Mode
+                if Mode == "Hold" then KeyPicker.Toggled = false end
+                for m, b in pairs(ModeButtons) do
+                    b.TextColor3 = (m == Mode) and Color3.fromRGB(123, 201, 201) or Color3.fromRGB(220, 220, 230)
+                end
             end
-            if Slider.Value == real then return end
-            Slider.Value = real
-            Library:SafeCallback(Slider.Callback, real)
-            Library:SafeCallback(Slider.Changed, real)
+            KeyPicker:Display()
+            KeyPicker:Update()
+        end
+
+        PickBtn.InputBegan:Connect(function(Input)
+            _fixId()
+            if Input.UserInputType == Enum.UserInputType.MouseButton1 then
+                if KeyPicker._picking then
+                    KeyPicker._picking = false
+                    if _activePickingKP == KeyPicker then _activePickingKP = nil end
+                    KeyPicker:SetValue({ "None", KeyPicker.Mode, {} })
+                    Library:SafeCallback(KeyPicker.ChangedCallback, "None")
+                    Library:SafeCallback(KeyPicker.Changed, "None")
+                    return
+                end
+                if _activePickingKP and _activePickingKP ~= KeyPicker then
+                    _activePickingKP._picking = false
+                    _activePickingKP:Display()
+                end
+                ModeSelectOuter.Visible = false
+                if _openModeSelect == ModeSelectOuter then
+                    _openModeSelect = nil
+                    _openModeSelectOwner = nil
+                end
+                KeyPicker._picking = true
+                KeyPicker:Display()
+                task.delay(0.05, function()
+                    if KeyPicker._picking then _activePickingKP = KeyPicker end
+                end)
+            elseif Input.UserInputType == Enum.UserInputType.MouseButton2 then
+                if KeyPicker._picking then
+                    KeyPicker._picking = false
+                    if _activePickingKP == KeyPicker then _activePickingKP = nil end
+                    KeyPicker:Display()
+                end
+                if _openModeSelect and _openModeSelect ~= ModeSelectOuter then
+                    _openModeSelect.Visible = false
+                end
+                ModeSelectOuter.Visible = not ModeSelectOuter.Visible
+                if ModeSelectOuter.Visible then
+                    _openModeSelect = ModeSelectOuter
+                    _openModeSelectOwner = PickBtn
+                    _updateModePos()
+                elseif _openModeSelect == ModeSelectOuter then
+                    _openModeSelect = nil
+                    _openModeSelectOwner = nil
+                end
+            end
         end)
 
-        local children = starContainer:GetChildren()
-        local row = children[#children]
-        if row and row:IsA("Frame") then
-            local titleLbl = nil
-            for _, ch in ipairs(row:GetChildren()) do
-                if ch:IsA("Frame") then
-                    for _, lbl in ipairs(ch:GetChildren()) do
-                        if lbl:IsA("TextLabel") then
-                            if lbl.TextXAlignment == Enum.TextXAlignment.Right then
-                                valLbl = lbl
-                            else
-                                titleLbl = lbl
-                            end
+        KeyPicker.DisplayFrame = PickBtn
+        KeyPicker.DisplayValue = KeyPicker.Value
+        KeyPicker.Default = KeyPicker.Value
+        KeyPicker.DefaultModifiers = {}
+
+        parentObj.Addons[#parentObj.Addons + 1] = KeyPicker
+        if Idx then Options[Idx] = KeyPicker end
+        _allKeyPickers[#_allKeyPickers + 1] = KeyPicker
+
+        KeyPicker:Display()
+        KeyPicker:_UpdateKeybindListOnly()
+        return parentObj
+    end
+
+    local function _makeContainerWrapper(lunaSec, sectionFrame, depEntry)
+        local Box = {}
+
+        local function _captureLast(beforeCount)
+            if not sectionFrame then return nil end
+            local ch = sectionFrame:GetChildren()
+            if #ch > beforeCount then
+                local inst = ch[#ch]
+                if depEntry and inst then
+                    depEntry.instances[#depEntry.instances + 1] = inst
+                    inst.Visible = (depEntry._visible == true)
+                end
+                return inst
+            end
+            return nil
+        end
+
+        local function _attachColorPicker(parentObj, cpIdx, cpInfo)
+            cpInfo = cpInfo or {}
+            local defCol = cpInfo.Default or Color3.new(1, 1, 1)
+            local cpTitle = cpInfo.Title or ((parentObj._title and (parentObj._title .. " Color")) or cpIdx or "Color")
+            local ready = false
+            local ColorPicker = {
+                Value = defCol,
+                Transparency = cpInfo.Transparency or 0,
+                Type = "ColorPicker",
+                Title = cpTitle,
+                Callback = cpInfo.Callback or function() end,
+                Changed = nil,
+            }
+            local before = sectionFrame and #sectionFrame:GetChildren() or 0
+            local lunaCP = lunaSec:CreateColorPicker({
+                Name = cpTitle,
+                Color = defCol,
+                Callback = function(col)
+                    if not ready or typeof(col) ~= "Color3" then return end
+                    ColorPicker.Value = col
+                    Library:SafeCallback(ColorPicker.Callback, col)
+                    Library:SafeCallback(ColorPicker.Changed, col)
+                end,
+            })
+            _captureLast(before)
+            ready = true
+
+            function ColorPicker:SetValueRGB(col, trans)
+                if typeof(col) ~= "Color3" then return end
+                ColorPicker.Value = col
+                if trans ~= nil then ColorPicker.Transparency = trans end
+                pcall(function() lunaCP:Set({ Color = col }) end)
+            end
+
+            function ColorPicker:SetValue(hsv)
+                if typeof(hsv) == "Color3" then
+                    ColorPicker:SetValueRGB(hsv)
+                elseif type(hsv) == "table" and hsv[1] and hsv[2] and hsv[3] then
+                    ColorPicker:SetValueRGB(Color3.fromHSV(hsv[1], hsv[2], hsv[3]))
+                end
+            end
+
+            function ColorPicker:OnChanged(cb)
+                ColorPicker.Changed = cb
+                if type(cb) == "function" then Library:SafeCallback(cb, ColorPicker.Value) end
+            end
+
+            parentObj.Addons[#parentObj.Addons + 1] = ColorPicker
+            if cpIdx then Options[cpIdx] = ColorPicker end
+            return parentObj
+        end
+
+        function Box:AddToggle(Idx, Info)
+            Info = Info or {}
+            local initVal = (Info.Default == true)
+            local ready = false
+            local Toggle = {
+                Value = initVal,
+                Type = "Toggle",
+                Callback = Info.Callback or function() end,
+                Changed = nil,
+                Addons = {},
+                _title = Info.Text or Idx,
+            }
+
+            local before = sectionFrame and #sectionFrame:GetChildren() or 0
+            local lunaTgl = lunaSec:CreateToggle({
+                Name = Info.Text or Idx,
+                Description = Info.Tooltip,
+                CurrentValue = initVal,
+                Callback = function(newState)
+                    if not ready then return end
+                    newState = not not newState
+                    if Toggle.Value == newState then return end
+                    Toggle.Value = newState
+                    for _, Addon in ipairs(Toggle.Addons) do
+                        if Addon.Type == "KeyPicker" and Addon.SyncToggleState then
+                            Addon.Toggled = newState
+                            Addon:_UpdateKeybindListOnly()
                         end
                     end
-                    if valLbl then break end
+                    Library:SafeCallback(Toggle.Callback, newState)
+                    Library:SafeCallback(Toggle.Changed, newState)
+                    Library:UpdateDependencyBoxes()
+                end,
+            })
+            Toggle._row = _captureLast(before)
+            ready = true
+
+            function Toggle:SetValue(Bool)
+                Bool = not not Bool
+                if Toggle.Value == Bool then return end
+                Toggle.Value = Bool
+                pcall(function() lunaTgl:UpdateState(Bool) end)
+                for _, Addon in ipairs(Toggle.Addons) do
+                    if Addon.Type == "KeyPicker" and Addon.SyncToggleState then
+                        Addon.Toggled = Bool
+                        Addon:_UpdateKeybindListOnly()
+                    end
                 end
+                Library:SafeCallback(Toggle.Callback, Bool)
+                Library:SafeCallback(Toggle.Changed, Bool)
+                Library:UpdateDependencyBoxes()
             end
-            if titleLbl then
-                titleLbl.Size = UDim2.new(1, -80, 0, 0)
+
+            function Toggle:OnChanged(cb)
+                Toggle.Changed = cb
+                if type(cb) == "function" then Library:SafeCallback(cb, Toggle.Value) end
             end
-            if valLbl then
-                valLbl.Size = UDim2.new(0, 76, 0, 15)
-                valLbl.Position = UDim2.new(1, -76, 0, 0)
-                valLbl.Text = _fmt(defV)
+
+            function Toggle:AddKeyPicker(kpIdx, kpInfo)
+                return _attachKeyPicker(Toggle, kpIdx, kpInfo)
             end
-            _reparentIfDep(row)
-            _addSearch(row, Info.Text or Idx)
-        end
 
-        function Slider:SetValue(v)
-            local n = tonumber(v)
-            if not n then return end
-            n = math.clamp(n, minV, maxV)
-            if rounding <= 0 then
-                n = math.floor(n + 0.5)
-            else
-                n = math.floor(n * mult + 0.5) / mult
+            function Toggle:AddColorPicker(cpIdx, cpInfo)
+                return _attachColorPicker(Toggle, cpIdx, cpInfo)
             end
-            if Slider.Value == n then return end
-            local s = math.floor((n - minV) * mult + 0.5)
-            starSld.Set(s)
+
+            if Idx then Toggles[Idx] = Toggle end
+            return Toggle
         end
 
-        function Slider:OnChanged(cb)
-            Slider.Changed = cb
-            if type(cb) == "function" then Library:SafeCallback(cb, Slider.Value) end
-        end
+        function Box:AddSlider(Idx, Info)
+            Info = Info or {}
+            local minV = tonumber(Info.Min) or 0
+            local maxV = tonumber(Info.Max) or 100
+            if maxV <= minV then maxV = minV + 1 end
+            local rounding = tonumber(Info.Rounding) or 0
+            local inc = (rounding <= 0) and 1 or (10 ^ (-rounding))
+            local defV = math.clamp(tonumber(Info.Default) or minV, minV, maxV)
+            local ready = false
 
-        if Idx then Options[Idx] = Slider end
-        return Slider
-    end
+            local Slider = {
+                Value = defV,
+                Min = minV,
+                Max = maxV,
+                Rounding = rounding,
+                Type = "Slider",
+                Callback = Info.Callback or function() end,
+                Changed = nil,
+            }
 
-    function Box:AddDropdown(Idx, Info)
-        Info = Info or {}
-        local values = (type(Info.Values) == "table") and Info.Values or {}
-        local allowNull = (Info.AllowNull == true)
-        local selected = nil
-        if type(Info.Default) == "number" then
-            selected = values[Info.Default]
-        elseif Info.Default ~= nil then
-            selected = Info.Default
-        elseif not allowNull then
-            selected = values[1]
-        end
+            local before = sectionFrame and #sectionFrame:GetChildren() or 0
+            local lunaSld = lunaSec:CreateSlider({
+                Name = Info.Text or Idx,
+                Range = { minV, maxV },
+                Increment = inc,
+                CurrentValue = defV,
+                Callback = function(v)
+                    if not ready or type(v) ~= "number" or v ~= v then return end
+                    local real = math.clamp(v, minV, maxV)
+                    if rounding <= 0 then
+                        real = math.floor(real + 0.5)
+                    else
+                        local m = 10 ^ rounding
+                        real = math.floor(real * m + 0.5) / m
+                    end
+                    if Slider.Value == real then return end
+                    Slider.Value = real
+                    Library:SafeCallback(Slider.Callback, real)
+                    Library:SafeCallback(Slider.Changed, real)
+                end,
+            })
+            _captureLast(before)
+            ready = true
 
-        local Dropdown = {
-            Values = values,
-            Value = selected,
-            AllowNull = allowNull,
-            Type = "Dropdown",
-            Callback = Info.Callback or function() end,
-            Changed = nil,
-        }
-
-        local displayInit = selected and tostring(selected) or (allowNull and "None" or "")
-        starBox:AddDropdown(Info.Text or Idx, {}, displayInit, function() end)
-
-        local children = starContainer:GetChildren()
-        local row = children[#children]
-        local dBox = row and row:FindFirstChildOfClass("TextButton")
-        local vLbl = dBox and dBox:FindFirstChildOfClass("TextLabel")
-        local chev = dBox and dBox:FindFirstChildOfClass("ImageLabel")
-        if vLbl then
-            vLbl.TextTruncate = Enum.TextTruncate.AtEnd
-        end
-        local listFrame = nil
-        if row then
-            for _, ch in ipairs(row:GetChildren()) do
-                if ch:IsA("Frame") then
-                    listFrame = ch
-                    break
-                end
-            end
-            _reparentIfDep(row)
-            _addSearch(row, Info.Text or Idx)
-        end
-
-        if dBox and not _refSubBox then
-            _refSubBox = dBox
-        end
-
-        local isOpen = false
-        local scroll = nil
-        local optButtons = {}
-
-        if listFrame then
-            scroll = Instance.new("ScrollingFrame", listFrame)
-            scroll.Size = UDim2.new(1, 0, 1, 0)
-            scroll.BackgroundTransparency = 1
-            scroll.BorderSizePixel = 0
-            scroll.ScrollBarThickness = 2
-            scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
-            scroll.CanvasSize = UDim2.new(0, 0, 0, 0)
-            local sLay = Instance.new("UIListLayout", scroll)
-            sLay.SortOrder = Enum.SortOrder.LayoutOrder
-            sLay.Padding = UDim.new(0, 3)
-        end
-
-        local function _setOpen(state)
-            isOpen = state
-            local listH = math.min(#Dropdown.Values * 27, 162)
-            if listFrame then
-                listFrame.Size = UDim2.new(1, 0, 0, listH)
-            end
-            local h = isOpen and (54 + listH) or 48
-            if row then
-                TweenService:Create(row, TweenInfo.new(0.22, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), {
-                    Size = UDim2.new(1, 0, 0, h)
-                }):Play()
-            end
-            if chev then
-                TweenService:Create(chev, TweenInfo.new(0.22, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), {
-                    Rotation = isOpen and 180 or 0
-                }):Play()
-            end
-        end
-
-        if row and dBox then
-            local catcher = Instance.new("TextButton", row)
-            catcher.Size = dBox.Size
-            catcher.Position = dBox.Position
-            catcher.BackgroundTransparency = 1
-            catcher.Text = ""
-            catcher.ZIndex = dBox.ZIndex + 5
-            catcher.MouseButton1Click:Connect(function()
-                _playStarSound("Dropdown")
-                _setOpen(not isOpen)
-            end)
-        end
-
-        local function _refreshOptColors()
-            local c = _getColors()
-            for _, item in ipairs(optButtons) do
-                if item.Btn and item.Btn.Parent then
-                    item.Btn.BackgroundColor3 = c.Box
-                    item.Lbl.TextColor3 = (Dropdown.Value == item.Val) and c.Accent or c.TextBody
-                end
-            end
-        end
-        _themeRefreshers[#_themeRefreshers + 1] = _refreshOptColors
-
-        local function _rebuildList()
-            if not scroll then return end
-            for i = #optButtons, 1, -1 do
-                if optButtons[i].Btn then optButtons[i].Btn:Destroy() end
-                optButtons[i] = nil
-            end
-            local c = _getColors()
-            for _, opt in ipairs(Dropdown.Values) do
-                local ob = Instance.new("TextButton", scroll)
-                ob.Size = UDim2.new(1, 0, 0, 24)
-                ob.BackgroundColor3 = c.Box
-                ob.Text = ""
-                ob.AutoButtonColor = false
-                Instance.new("UICorner", ob).CornerRadius = UDim.new(0, 8)
-
-                local ot = Instance.new("TextLabel", ob)
-                ot.Size = UDim2.new(1, -12, 1, 0)
-                ot.Position = UDim2.new(0, 10, 0, 0)
-                ot.BackgroundTransparency = 1
-                ot.Font = Enum.Font.Gotham
-                ot.TextSize = 10
-                ot.TextColor3 = (Dropdown.Value == opt) and c.Accent or c.TextBody
-                ot.TextXAlignment = Enum.TextXAlignment.Left
-                ot.TextTruncate = Enum.TextTruncate.AtEnd
-                ot.Text = tostring(opt)
-
-                optButtons[#optButtons + 1] = { Btn = ob, Lbl = ot, Val = opt }
-
-                ob.MouseButton1Click:Connect(function()
-                    _playStarSound("Click")
-                    Dropdown:SetValue(opt)
-                    _setOpen(false)
-                end)
-            end
-            if isOpen then
-                _setOpen(true)
-            end
-        end
-
-        function Dropdown:SetValues(newList)
-            Dropdown.Values = (type(newList) == "table") and newList or {}
-            _rebuildList()
-        end
-
-        function Dropdown:SetValue(val)
-            if val == nil then
-                if Dropdown.AllowNull then
-                    Dropdown.Value = nil
-                    if vLbl then vLbl.Text = "None" end
+            function Slider:SetValue(v)
+                local n = tonumber(v)
+                if not n then return end
+                n = math.clamp(n, minV, maxV)
+                if rounding <= 0 then
+                    n = math.floor(n + 0.5)
                 else
-                    Dropdown.Value = Dropdown.Values[1]
-                    if vLbl then vLbl.Text = tostring(Dropdown.Value or "") end
+                    local m = 10 ^ rounding
+                    n = math.floor(n * m + 0.5) / m
                 end
-            elseif type(val) == "number" then
-                Dropdown.Value = Dropdown.Values[val]
-                if vLbl then vLbl.Text = tostring(Dropdown.Value or (Dropdown.AllowNull and "None" or "")) end
-            else
-                Dropdown.Value = val
-                if vLbl then vLbl.Text = tostring(val) end
+                if Slider.Value == n then return end
+                Slider.Value = n
+                pcall(function() lunaSld:UpdateValue(n) end)
+                Library:SafeCallback(Slider.Callback, n)
+                Library:SafeCallback(Slider.Changed, n)
             end
-            _refreshOptColors()
-            Library:SafeCallback(Dropdown.Callback, Dropdown.Value)
-            Library:SafeCallback(Dropdown.Changed, Dropdown.Value)
-            Library:UpdateDependencyBoxes()
-        end
 
-        function Dropdown:OnChanged(cb)
-            Dropdown.Changed = cb
-            if type(cb) == "function" then Library:SafeCallback(cb, Dropdown.Value) end
-        end
-
-        _rebuildList()
-        if Idx then Options[Idx] = Dropdown end
-        return Dropdown
-    end
-
-    function Box:AddInput(Idx, Info)
-        Info = Info or {}
-        local defTxt = tostring(Info.Default or "")
-        local Input = {
-            Value = defTxt,
-            Numeric = (Info.Numeric == true),
-            Finished = (Info.Finished ~= false),
-            Type = "Input",
-            Callback = Info.Callback or function() end,
-            Changed = nil,
-        }
-
-        local function _clean(txt)
-            txt = tostring(txt or "")
-            if Input.Numeric then
-                txt = txt:gsub("[^%d%.%-]", "")
+            function Slider:OnChanged(cb)
+                Slider.Changed = cb
+                if type(cb) == "function" then Library:SafeCallback(cb, Slider.Value) end
             end
-            return txt
+
+            if Idx then Options[Idx] = Slider end
+            return Slider
         end
 
-        local function _commit(txt)
-            txt = _clean(txt)
-            Input.Value = txt
-            Library:SafeCallback(Input.Callback, txt)
-            Library:SafeCallback(Input.Changed, txt)
+        function Box:AddDropdown(Idx, Info)
+            Info = Info or {}
+            local values = (type(Info.Values) == "table") and Info.Values or {}
+            local allowNull = (Info.AllowNull == true)
+            local selected = nil
+            if type(Info.Default) == "number" then
+                selected = values[Info.Default]
+            elseif Info.Default ~= nil then
+                selected = Info.Default
+            elseif not allowNull then
+                selected = values[1]
+            end
+
+            local Dropdown = {
+                Values = values,
+                Value = selected,
+                AllowNull = allowNull,
+                Type = "Dropdown",
+                Callback = Info.Callback or function() end,
+                Changed = nil,
+            }
+
+            local function _buildLunaOpts(list)
+                local out = {}
+                if allowNull then out[#out + 1] = "None" end
+                for _, v in ipairs(list) do
+                    local s = tostring(v)
+                    if not (allowNull and s == "None") then
+                        out[#out + 1] = s
+                    end
+                end
+                if #out == 0 then out[1] = "None" end
+                return out
+            end
+
+            local function _safeCur(opts, val)
+                local target = (val ~= nil) and tostring(val) or "None"
+                for _, o in ipairs(opts) do
+                    if o == target then return target end
+                end
+                return opts[1]
+            end
+
+            local initOpts = _buildLunaOpts(values)
+            local initCur = _safeCur(initOpts, selected)
+            local ready = false
+            local suppress = false
+
+            local before = sectionFrame and #sectionFrame:GetChildren() or 0
+            local lunaDrop = lunaSec:CreateDropdown({
+                Name = Info.Text or Idx,
+                Description = Info.Tooltip,
+                Options = initOpts,
+                CurrentOption = { initCur },
+                MultipleOptions = false,
+                Callback = function(opt)
+                    if not ready or suppress then return end
+                    local pick = (type(opt) == "table") and opt[1] or opt
+                    local realVal = (allowNull and pick == "None") and nil or pick
+                    if Dropdown.Value == realVal then return end
+                    Dropdown.Value = realVal
+                    Library:SafeCallback(Dropdown.Callback, Dropdown.Value)
+                    Library:SafeCallback(Dropdown.Changed, Dropdown.Value)
+                    Library:UpdateDependencyBoxes()
+                end,
+            })
+            _captureLast(before)
+            ready = true
+
+            function Dropdown:SetValues(newList)
+                Dropdown.Values = (type(newList) == "table") and newList or {}
+                local opts = _buildLunaOpts(Dropdown.Values)
+                local cur = _safeCur(opts, Dropdown.Value)
+                suppress = true
+                pcall(function() lunaDrop:Set({ Options = opts, CurrentOption = { cur } }) end)
+                suppress = false
+            end
+
+            function Dropdown:SetValue(val)
+                if val == nil then
+                    Dropdown.Value = allowNull and nil or Dropdown.Values[1]
+                elseif type(val) == "number" then
+                    Dropdown.Value = Dropdown.Values[val]
+                else
+                    Dropdown.Value = val
+                end
+                local opts = _buildLunaOpts(Dropdown.Values)
+                local cur = _safeCur(opts, Dropdown.Value)
+                suppress = true
+                pcall(function() lunaDrop:Set({ Options = opts, CurrentOption = { cur } }) end)
+                suppress = false
+                Library:SafeCallback(Dropdown.Callback, Dropdown.Value)
+                Library:SafeCallback(Dropdown.Changed, Dropdown.Value)
+                Library:UpdateDependencyBoxes()
+            end
+
+            function Dropdown:OnChanged(cb)
+                Dropdown.Changed = cb
+                if type(cb) == "function" then Library:SafeCallback(cb, Dropdown.Value) end
+            end
+
+            if Idx then Options[Idx] = Dropdown end
+            return Dropdown
         end
 
-        local tb = starBox:AddInput(Info.Text or Idx, Info.Placeholder or "", defTxt, function(txt)
-            _commit(txt)
-        end)
+        function Box:AddInput(Idx, Info)
+            Info = Info or {}
+            local defTxt = tostring(Info.Default or "")
+            local ready = false
+            local Input = {
+                Value = defTxt,
+                Numeric = (Info.Numeric == true),
+                Finished = (Info.Finished ~= false),
+                Type = "Input",
+                Callback = Info.Callback or function() end,
+                Changed = nil,
+            }
 
-        local children = starContainer:GetChildren()
-        local row = children[#children]
-        if row and row:IsA("Frame") then
-            _reparentIfDep(row)
-            _addSearch(row, Info.Text or Idx)
-        end
+            local function _clean(txt)
+                txt = tostring(txt or "")
+                if Input.Numeric then
+                    txt = txt:gsub("[^%d%.%-]", "")
+                end
+                return txt
+            end
 
-        if tb then
-            tb:GetPropertyChangedSignal("Text"):Connect(function()
-                local txt = _clean(tb.Text)
-                Input.Value = txt
-                if not Input.Finished then
+            local before = sectionFrame and #sectionFrame:GetChildren() or 0
+            local lunaIn = lunaSec:CreateInput({
+                Name = Info.Text or Idx,
+                Description = Info.Tooltip,
+                CurrentValue = defTxt,
+                PlaceholderText = Info.Placeholder or "",
+                RemoveTextAfterFocusLost = false,
+                Numeric = Input.Numeric,
+                Enter = Input.Finished,
+                Callback = function(txt)
+                    if not ready then return end
+                    txt = _clean(txt)
+                    Input.Value = txt
                     Library:SafeCallback(Input.Callback, txt)
                     Library:SafeCallback(Input.Changed, txt)
-                end
-            end)
-        end
+                end,
+            })
+            _captureLast(before)
+            ready = true
 
-        function Input:SetValue(v)
-            local s = tostring(v or "")
-            if tb then tb.Text = s end
-            _commit(s)
-        end
-
-        function Input:OnChanged(cb)
-            Input.Changed = cb
-            if type(cb) == "function" then Library:SafeCallback(cb, Input.Value) end
-        end
-
-        if Idx then Options[Idx] = Input end
-        return Input
-    end
-
-    function Box:AddButton(arg1, arg2)
-        local text, fn, tooltip
-        if type(arg1) == "table" then
-            text = arg1.Text or "Button"
-            fn = arg1.Func or arg1.Callback or function() end
-            tooltip = arg1.Tooltip or ""
-        else
-            text = tostring(arg1 or "Button")
-            fn = arg2 or function() end
-            tooltip = ""
-        end
-        local icon = StarHubUI.Icons and StarHubUI.Icons.Zap
-        local low = string.lower(text)
-        if StarHubUI.Icons then
-            if low:find("refresh", 1, true) or low:find("re%-apply") or low:find("update", 1, true) then
-                icon = StarHubUI.Icons.Refresh
-            elseif low:find("copy", 1, true) or low:find("discord", 1, true) then
-                icon = StarHubUI.Icons.Copy
-            elseif low:find("save", 1, true) or low:find("create", 1, true) or low:find("autoload", 1, true) then
-                icon = StarHubUI.Icons.Save
-            elseif low:find("delete", 1, true) or low:find("reset", 1, true) then
-                icon = StarHubUI.Icons.Skull
+            function Input:SetValue(v)
+                local s = _clean(v)
+                Input.Value = s
+                pcall(function() lunaIn:Set({ CurrentValue = s }) end)
+                Library:SafeCallback(Input.Callback, s)
+                Library:SafeCallback(Input.Changed, s)
             end
-        end
-        local row = starBox:AddActionRow(text, tooltip, icon, function()
-            Library:SafeCallback(fn)
-        end)
-        _reparentIfDep(row)
-        _addSearch(row, text)
-        return {
-            SetText = function(_, t)
-                if row then
-                    local lbl = row:FindFirstChildOfClass("TextLabel")
-                    if lbl then lbl.Text = tostring(t) end
-                end
+
+            function Input:OnChanged(cb)
+                Input.Changed = cb
+                if type(cb) == "function" then Library:SafeCallback(cb, Input.Value) end
             end
-        }
-    end
 
-    function Box:AddLabel(text, doesWrap)
-        local c = _getColors()
-        local targetParent = depParentFrame or starContainer
-        local row = Instance.new("Frame", targetParent)
-        row.Name = "LabelRow"
-        row.Size = UDim2.new(1, 0, 0, 20)
-        row.BackgroundTransparency = 1
-        row.AutomaticSize = Enum.AutomaticSize.Y
-
-        local textCol = Instance.new("Frame", row)
-        textCol.Size = UDim2.new(1, 0, 0, 0)
-        textCol.Position = UDim2.new(0, 0, 0, 1)
-        textCol.BackgroundTransparency = 1
-        textCol.AutomaticSize = Enum.AutomaticSize.Y
-
-        local lbl = Instance.new("TextLabel", textCol)
-        lbl.Size = UDim2.new(1, 0, 0, 0)
-        lbl.BackgroundTransparency = 1
-        lbl.Font = Enum.Font.GothamMedium
-        lbl.TextSize = 10.5
-        lbl.TextColor3 = c.TextBody
-        lbl.TextXAlignment = Enum.TextXAlignment.Left
-        lbl.TextWrapped = (doesWrap == true)
-        lbl.AutomaticSize = Enum.AutomaticSize.Y
-        lbl.Text = tostring(text or "")
-
-        _themeRefreshers[#_themeRefreshers + 1] = function(col)
-            if lbl.Parent then lbl.TextColor3 = col.TextBody end
+            if Idx then Options[Idx] = Input end
+            return Input
         end
-        _addSearch(row, tostring(text or ""))
 
-        local Label = {
-            Type = "Label",
-            Addons = {},
-            _addonWidgets = {},
-            _row = row,
-            _textCol = textCol,
-        }
-
-        function Label:_relayoutAddons()
-            local rightOffset = 4
-            for i = #Label._addonWidgets, 1, -1 do
-                local item = Label._addonWidgets[i]
-                if item and item.Frame and item.Frame.Parent then
-                    item.Frame.Position = UDim2.new(1, -rightOffset, 0.5, 0)
-                    rightOffset = rightOffset + item.Width + 5
-                end
+        function Box:AddButton(arg1, arg2)
+            local text, fn, tooltip
+            if type(arg1) == "table" then
+                text = arg1.Text or "Button"
+                fn = arg1.Func or arg1.Callback or function() end
+                tooltip = arg1.Tooltip
+            else
+                text = tostring(arg1 or "Button")
+                fn = arg2 or function() end
+                tooltip = nil
             end
-            textCol.Size = UDim2.new(1, -(rightOffset + 4), 0, 0)
-        end
-
-        function Label:SetText(newText)
-            lbl.Text = tostring(newText or "")
-        end
-
-        function Label:AddColorPicker(cpIdx, cpInfo)
-            return _attachColorPicker(Label, cpIdx, cpInfo)
-        end
-
-        function Label:AddKeyPicker(kpIdx, kpInfo)
-            return _attachKeyPicker(Label, kpIdx, kpInfo)
-        end
-
-        return Label
-    end
-
-    function Box:AddDivider()
-        local targetParent = depParentFrame or starContainer
-        local div = Instance.new("Frame", targetParent)
-        div.Name = "Divider"
-        div.Size = UDim2.new(1, 0, 0, 1)
-        div.BackgroundColor3 = _getColors().Border
-        div.BackgroundTransparency = 0.2
-        div.BorderSizePixel = 0
-        _themeRefreshers[#_themeRefreshers + 1] = function(col)
-            if div.Parent then div.BackgroundColor3 = col.Border end
-        end
-    end
-
-    function Box:AddDependencyBox()
-        local targetParent = depParentFrame or starContainer
-        local depFrame = Instance.new("Frame", targetParent)
-        depFrame.Name = "DependencyBox"
-        depFrame.Size = UDim2.new(1, 0, 0, 0)
-        depFrame.BackgroundTransparency = 1
-        depFrame.AutomaticSize = Enum.AutomaticSize.Y
-        depFrame.Visible = false
-
-        local dLay = Instance.new("UIListLayout", depFrame)
-        dLay.SortOrder = Enum.SortOrder.LayoutOrder
-        dLay.Padding = UDim.new(0, 7)
-
-        local DepBox = _makeContainerWrapper(starBox, starWin, depFrame)
-        function DepBox:SetupDependencies(deps)
-            _depBoxes[#_depBoxes + 1] = {
-                frame = depFrame,
-                deps = deps,
+            local before = sectionFrame and #sectionFrame:GetChildren() or 0
+            local lunaBtn = lunaSec:CreateButton({
+                Name = text,
+                Description = tooltip,
+                Callback = function()
+                    Library:SafeCallback(fn)
+                end,
+            })
+            _captureLast(before)
+            return {
+                SetText = function(_, t)
+                    pcall(function() lunaBtn:Set({ Name = tostring(t) }) end)
+                end
             }
-            Library:UpdateDependencyBoxes()
         end
-        return DepBox
-    end
 
-    return Box
-end
-
-function Library:CreateWindow(cfg)
-    cfg = cfg or {}
-    local StarWindow = StarHubUI:CreateWindow({
-        Title = cfg.Title or "KETY",
-        SubTitle = cfg.SubTitle or "StarHub Edition",
-        Size = UDim2.new(0, 720, 0, 485),
-        ToggleKey = cfg.ToggleKey or Enum.KeyCode.RightControl,
-        Logo = cfg.Logo or getgenv().KETY_LOGO or (StarHubUI.Icons and StarHubUI.Icons.Logo) or "rbxassetid://10709819149",
-    })
-    _StarWindow = StarWindow
-    Library.ScreenGui = StarWindow.ScreenGui
-
-    -- ロゴ非表示（getgenv().KETY_LOGO 指定時のみ表示）
-    if not getgenv().KETY_LOGO and not cfg.Logo then
-        pcall(function()
-            local mw = StarWindow.MainWindow
-            local body = mw and mw:FindFirstChild("BodyContainer")
-            local sidebar = body and body:FindFirstChild("Sidebar")
-            if sidebar then
-                local navScroll = sidebar:FindFirstChild("NavScroll")
-                for _, ch in ipairs(sidebar:GetChildren()) do
-                    if ch:IsA("Frame") and ch.Size and ch.Size.Y and ch.Size.Y.Offset == 94 then
-                        ch.Visible = false
-                    elseif ch:IsA("Frame") and ch.Size and ch.Size.Y and ch.Size.Y.Offset == 28 then
-                        ch.Position = UDim2.new(0, 8, 0, 10)
-                    end
-                end
-                if navScroll then
-                    navScroll.Position = UDim2.new(0, 4, 0, 46)
-                    navScroll.Size = UDim2.new(1, -8, 1, -52)
-                end
+        function Box:AddLabel(text)
+            local before = sectionFrame and #sectionFrame:GetChildren() or 0
+            local lunaLbl = lunaSec:CreateLabel({
+                Text = tostring(text or ""),
+                Style = 1,
+            })
+            local row = _captureLast(before)
+            local Label = {
+                Type = "Label",
+                Addons = {},
+                _row = row,
+                _title = tostring(text or ""),
+            }
+            function Label:SetText(newText)
+                pcall(function() lunaLbl:Set(tostring(newText or "")) end)
             end
-            local fl = StarWindow.FloatingSquircle
-            if fl then
-                local ml = fl:FindFirstChild("MainLogo")
-                local is = fl:FindFirstChild("IconShadow")
-                if ml then ml.Visible = false end
-                if is then is.Visible = false end
+            function Label:AddColorPicker(cpIdx, cpInfo)
+                return _attachColorPicker(Label, cpIdx, cpInfo)
             end
-        end)
-    end
-    if StarWindow.ScreenGui then
-        StarWindow.ScreenGui.Destroying:Connect(function()
-            if not Library.Unloaded then
-                Library:Unload()
+            function Label:AddKeyPicker(kpIdx, kpInfo)
+                return _attachKeyPicker(Label, kpIdx, kpInfo)
             end
-        end)
-    end
-    if StarWindow.MainWindow then
-        StarWindow.MainWindow:GetPropertyChangedSignal("BackgroundColor3"):Connect(function()
-            task.defer(_refreshThemeItems)
-        end)
-    end
-    if StarWindow.AddNavHeader then
-        StarWindow:AddNavHeader("MODULES", 1)
+            return Label
+        end
+
+        function Box:AddDivider()
+            local before = sectionFrame and #sectionFrame:GetChildren() or 0
+            lunaSec:CreateDivider()
+            _captureLast(before)
+        end
+
+        function Box:AddDependencyBox()
+            local entry = {
+                instances = {},
+                deps = {},
+                _visible = false,
+            }
+            local DepBox = _makeContainerWrapper(lunaSec, sectionFrame, entry)
+            function DepBox:SetupDependencies(deps)
+                entry.deps = deps
+                _depBoxes[#_depBoxes + 1] = entry
+                Library:UpdateDependencyBoxes()
+            end
+            return DepBox
+        end
+
+        return Box
     end
 
-    local Win = { _star = StarWindow }
-    local tabOrder = 1
-    function Win:AddTab(name, iconId, badgeText, order)
-        tabOrder = tabOrder + 1
-        local starTab = StarWindow:CreateTab({
-            Title = name,
-            IconId = iconId or (StarHubUI.Icons and StarHubUI.Icons.Dashboard),
-            BadgeText = badgeText,
-            LayoutOrder = order or tabOrder,
+    function Library:Unload()
+        if Library.Unloaded then return end
+        Library.Unloaded = true
+        if getgenv()._KETY_Conns then
+            for _, c in ipairs(getgenv()._KETY_Conns) do
+                pcall(function() c:Disconnect() end)
+            end
+        end
+        if getgenv()._KETY_LunaConns then
+            for _, c in ipairs(getgenv()._KETY_LunaConns) do
+                pcall(function() c:Disconnect() end)
+            end
+        end
+        pcall(function() Luna:Destroy() end)
+        if _kbFrame and _kbFrame.Parent then
+            pcall(function() _kbFrame:Destroy() end)
+        end
+    end
+
+    function Library:CreateWindow(cfg)
+        cfg = cfg or {}
+        local LunaWin = Luna:CreateWindow({
+            Name = cfg.Title or "KETY",
+            Subtitle = cfg.SubTitle or "Luna UI",
+            LogoID = "6031097225",
+            LoadingEnabled = false,
+            LoadingTitle = cfg.Title or "KETY",
+            LoadingSubtitle = cfg.SubTitle or "Luna UI",
+            ConfigSettings = {
+                RootFolder = nil,
+                ConfigFolder = "KETY",
+            },
+            KeySystem = false,
         })
-        if not _refAccentGlow and starTab and starTab.Button then
-            local ag = starTab.Button:FindFirstChild("ActiveGlow")
-            if ag then
-                _refAccentGlow = ag
-                ag:GetPropertyChangedSignal("BackgroundColor3"):Connect(function()
-                    task.defer(_refreshThemeItems)
-                end)
-            end
-        end
+        LunaWin.Bind = cfg.ToggleKey or Enum.KeyCode.RightControl
 
-        local Tab = { _starTab = starTab }
-        local function _createSide(side, title)
-            local starBox = starTab:CreateGroupBox(side, title, nil, iconId)
-            if starBox and starBox.Card then
-                if not _refBoxCard then
-                    _refBoxCard = starBox.Card
-                    _refBoxStroke = starBox.Card:FindFirstChildOfClass("UIStroke")
-                    starBox.Card:GetPropertyChangedSignal("BackgroundColor3"):Connect(function()
-                        task.defer(_refreshThemeItems)
-                    end)
-                end
-                for _, ch in ipairs(starBox.Card:GetChildren()) do
-                    if ch:IsA("Frame") and ch.Name ~= "Container" then
-                        for _, lbl in ipairs(ch:GetChildren()) do
-                            if lbl:IsA("TextLabel") then
-                                lbl.Size = UDim2.new(1, -42, 1, 0)
-                                lbl.TextTruncate = Enum.TextTruncate.AtEnd
-                            end
-                        end
+        local Win = { _luna = LunaWin }
+        function Win:AddTab(name, iconName)
+            local lunaTab = LunaWin:CreateTab({
+                Name = name,
+                ShowTitle = true,
+                Icon = iconName or "view_in_ar",
+                ImageSource = "Material",
+            })
+            if not Library.ScreenGui and lunaTab and lunaTab.Page then
+                Library.ScreenGui = lunaTab.Page:FindFirstAncestorOfClass("ScreenGui")
+            end
+
+            local Tab = { _lunaTab = lunaTab }
+            local function _createSec(title)
+                local page = lunaTab.Page
+                local before = page and #page:GetChildren() or 0
+                local lunaSec = lunaTab:CreateSection(title)
+                local secFrame = nil
+                if page then
+                    local ch = page:GetChildren()
+                    if #ch > before then
+                        local secObj = ch[#ch]
+                        secFrame = secObj and secObj:FindFirstChild("Frame")
                     end
                 end
+                return _makeContainerWrapper(lunaSec, secFrame, nil)
             end
-            return _makeContainerWrapper(starBox, StarWindow, nil)
+
+            function Tab:AddLeftGroupbox(title)
+                return _createSec(title)
+            end
+            function Tab:AddRightGroupbox(title)
+                return _createSec(title)
+            end
+            return Tab
         end
 
-        function Tab:AddLeftGroupbox(title)
-            return _createSide("Left", title)
-        end
-        function Tab:AddRightGroupbox(title)
-            return _createSide("Right", title)
-        end
-        return Tab
+        return Win
     end
-
-    return Win
 end
 
+local HttpService = game:GetService("HttpService")
 local ThemeManager = {
     Library = Library,
     Folder = "KETY",
@@ -3327,27 +2956,21 @@ end
 
 local Window = Library:CreateWindow({
     Title = "KETY",
-    SubTitle = "StarHub UI",
+    SubTitle = "Luna UI",
 })
 
 local Tabs = {
-    Combat  = Window:AddTab("Combat",  StarHubUI.Icons and StarHubUI.Icons.Combat,   nil, 2),
-    Visuals = Window:AddTab("Visuals", StarHubUI.Icons and StarHubUI.Icons.Visuals,  nil, 3),
-    World   = Window:AddTab("World",   StarHubUI.Icons and StarHubUI.Icons.Teleport, nil, 4),
-    Rage    = Window:AddTab("Rage",    StarHubUI.Icons and StarHubUI.Icons.Skull,    nil, 5),
-    Misc    = Window:AddTab("Misc",    StarHubUI.Icons and StarHubUI.Icons.Zap,      nil, 6),
-    Changer = Window:AddTab("Changer", StarHubUI.Icons and StarHubUI.Icons.Palette,  nil, 7),
-    Config  = Window:AddTab("Config",  StarHubUI.Icons and StarHubUI.Icons.Save,     nil, 8),
+    Combat  = Window:AddTab("Combat",  "gps_fixed"),
+    Visuals = Window:AddTab("Visuals", "visibility"),
+    World   = Window:AddTab("World",   "public"),
+    Rage    = Window:AddTab("Rage",    "whatshot"),
+    Misc    = Window:AddTab("Misc",    "bolt"),
+    Changer = Window:AddTab("Changer", "palette"),
+    Config  = Window:AddTab("Config",  "save"),
 }
 
-if Window._star and Window._star.AddNavHeader and Window._star.CreateDualColumnSettings then
-    Window._star:AddNavHeader("PREFERENCES", 9)
-    local _SettingsTab = Window._star:CreateTab({
-        Title = "Theme & UI",
-        IconId = StarHubUI.Icons and StarHubUI.Icons.Settings,
-        LayoutOrder = 10,
-    })
-    Window._star:CreateDualColumnSettings(_SettingsTab)
+if Tabs.Config and Tabs.Config._lunaTab and Tabs.Config._lunaTab.BuildThemeSection then
+    pcall(function() Tabs.Config._lunaTab:BuildThemeSection() end)
 end
 
 -- ===== COMBAT TAB =====
@@ -6238,7 +5861,6 @@ do
     getgenv().Config = getgenv().Config or {
         Enabled = false,
         AutoAttack = true,
-        ShowAttackButton = true,
         WeaponSlot = "Primary",
         TargetPart = "HitboxHead",
         TargetSort = "Distance (Closest)",
@@ -6257,7 +5879,6 @@ do
         },
     }
     if getgenv().Config.AutoAttack == nil then getgenv().Config.AutoAttack = true end
-    if getgenv().Config.ShowAttackButton == nil then getgenv().Config.ShowAttackButton = true end
     getgenv().Config.TargetPart = getgenv().Config.TargetPart or "HitboxHead"
     getgenv().Config.TargetSort = getgenv().Config.TargetSort or "Distance (Closest)"
     if getgenv().Config.TeamCheck == nil then getgenv().Config.TeamCheck = true end
@@ -6285,169 +5906,15 @@ do
 
     local currentTargetPart = nil
     local currentDesyncCF = nil
+    local currentTargetDesyncCF = nil
     local currentTargetPitch, currentTargetYaw, currentTargetRoll = nil, nil, nil
 
-    -- ========== ON-SCREEN ATTACK BUTTON ==========
     if getgenv()._KETY_RageAttackButton then
         pcall(function() getgenv()._KETY_RageAttackButton:Destroy() end)
         getgenv()._KETY_RageAttackButton = nil
     end
 
     getgenv()._RageAttackHeld = false
-
-    local targetGui = screenGui or getgenv().MyKETYESP
-    local attackBtnContainer = Instance.new("Frame")
-    attackBtnContainer.Name = "KETY_RageAttackContainer"
-    attackBtnContainer.Size = UDim2.new(0, 80, 0, 80)
-    attackBtnContainer.Position = UDim2.new(1, -100, 0.65, -40)
-    attackBtnContainer.BackgroundTransparency = 1
-    attackBtnContainer.Active = true
-    attackBtnContainer.ZIndex = 50
-    attackBtnContainer.Visible = (getgenv().Config.ShowAttackButton ~= false)
-    do local _si=setthreadidentity or set_thread_identity or setidentity; if _si then pcall(_si,8) end end
-    if targetGui then
-        attackBtnContainer.Parent = targetGui
-    end
-    getgenv()._KETY_RageAttackButton = attackBtnContainer
-
-    local attackBtn = Instance.new("TextButton")
-    attackBtn.Name = "AttackButton"
-    attackBtn.Size = UDim2.new(1, 0, 1, 0)
-    attackBtn.BackgroundColor3 = Color3.fromRGB(24, 24, 28)
-    attackBtn.BackgroundTransparency = 0.15
-    attackBtn.Text = ""
-    attackBtn.AutoButtonColor = false
-    attackBtn.ZIndex = 51
-    attackBtn.Parent = attackBtnContainer
-
-    local attackCorner = Instance.new("UICorner")
-    attackCorner.CornerRadius = UDim.new(0, 20)
-    attackCorner.Parent = attackBtn
-
-    local attackStroke = Instance.new("UIStroke")
-    attackStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-    attackStroke.Color = Color3.fromRGB(255, 60, 60)
-    attackStroke.Thickness = 2
-    attackStroke.Transparency = 0.2
-    attackStroke.Parent = attackBtn
-
-    local attackTitle = Instance.new("TextLabel")
-    attackTitle.Name = "Title"
-    attackTitle.Size = UDim2.new(1, 0, 0, 24)
-    attackTitle.Position = UDim2.new(0, 0, 0, 14)
-    attackTitle.BackgroundTransparency = 1
-    attackTitle.Text = "ATTACK"
-    attackTitle.TextColor3 = Color3.fromRGB(255, 255, 255)
-    attackTitle.Font = Enum.Font.GothamBold
-    attackTitle.TextSize = 13
-    attackTitle.ZIndex = 52
-    attackTitle.Parent = attackBtn
-
-    local attackSub = Instance.new("TextLabel")
-    attackSub.Name = "SubText"
-    attackSub.Size = UDim2.new(1, 0, 0, 18)
-    attackSub.Position = UDim2.new(0, 0, 0, 40)
-    attackSub.BackgroundTransparency = 1
-    attackSub.Text = "AUTO"
-    attackSub.TextColor3 = Color3.fromRGB(80, 255, 120)
-    attackSub.Font = Enum.Font.GothamMedium
-    attackSub.TextSize = 10
-    attackSub.ZIndex = 52
-    attackSub.Parent = attackBtn
-
-    local function updateAttackBtnVisual()
-        local auto = (getgenv().Config and getgenv().Config.AutoAttack ~= false)
-        local isHeld = (getgenv()._RageAttackHeld == true)
-        if isHeld then
-            attackBtn.BackgroundColor3 = Color3.fromRGB(180, 30, 30)
-            attackStroke.Color = Color3.fromRGB(255, 90, 90)
-            attackStroke.Thickness = 3
-            attackTitle.Text = "FIRE"
-            attackTitle.TextColor3 = Color3.fromRGB(255, 255, 255)
-            attackSub.Text = "FIRING"
-            attackSub.TextColor3 = Color3.fromRGB(255, 220, 220)
-        elseif auto then
-            attackBtn.BackgroundColor3 = Color3.fromRGB(22, 26, 24)
-            attackStroke.Color = Color3.fromRGB(60, 220, 120)
-            attackStroke.Thickness = 2
-            attackTitle.Text = "ATTACK"
-            attackTitle.TextColor3 = Color3.fromRGB(240, 240, 240)
-            attackSub.Text = "[AUTO]"
-            attackSub.TextColor3 = Color3.fromRGB(80, 255, 120)
-        else
-            attackBtn.BackgroundColor3 = Color3.fromRGB(28, 22, 22)
-            attackStroke.Color = Color3.fromRGB(255, 70, 70)
-            attackStroke.Thickness = 2
-            attackTitle.Text = "ATTACK"
-            attackTitle.TextColor3 = Color3.fromRGB(240, 240, 240)
-            attackSub.Text = "[HOLD]"
-            attackSub.TextColor3 = Color3.fromRGB(255, 110, 110)
-        end
-    end
-    updateAttackBtnVisual()
-
-    local isDragging = false
-    local dragInput = nil
-    local dragStart = nil
-    local startPos = nil
-
-    local function updateDrag(input)
-        local delta = input.Position - dragStart
-        attackBtnContainer.Position = UDim2.new(
-            startPos.X.Scale,
-            startPos.X.Offset + delta.X,
-            startPos.Y.Scale,
-            startPos.Y.Offset + delta.Y
-        )
-    end
-
-    attackBtn.InputBegan:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-            getgenv()._RageAttackHeld = true
-            updateAttackBtnVisual()
-
-            isDragging = false
-            dragStart = input.Position
-            startPos = attackBtnContainer.Position
-
-            input.Changed:Connect(function()
-                if input.UserInputState == Enum.UserInputState.End then
-                    isDragging = false
-                    getgenv()._RageAttackHeld = false
-                    updateAttackBtnVisual()
-                end
-            end)
-        end
-    end)
-
-    attackBtn.InputChanged:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
-            dragInput = input
-        end
-    end)
-
-    local UserInputService = game:GetService("UserInputService")
-    UserInputService.InputChanged:Connect(function(input)
-        if input == dragInput and dragStart and startPos then
-            local delta = input.Position - dragStart
-            if delta.Magnitude > 6 then
-                isDragging = true
-            end
-            if isDragging then
-                updateDrag(input)
-            end
-        end
-    end)
-
-    UserInputService.InputEnded:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-            if not dragStart and not isDragging and not getgenv()._RageAttackHeld then return end
-            dragStart = nil
-            isDragging = false
-            getgenv()._RageAttackHeld = false
-            updateAttackBtnVisual()
-        end
-    end)
 
     -- ========== RAGEBOT TOGGLES ==========
     local origFallenHeight = workspace.FallenPartsDestroyHeight
@@ -6516,7 +5983,7 @@ do
         Text = "VoidTime",
         Default = 0.3,
         Min = 0.05,
-        Max = 5,
+        Max = 60,
         Rounding = 2,
         Callback = function(value) getgenv().Config.KR_VoidTime = value end
     })
@@ -6536,7 +6003,6 @@ do
         Callback = function(value)
             getgenv().Config.AutoAttack = value
             if getgenv().RageBotConfig then getgenv().RageBotConfig.AutoAttack = value end
-            updateAttackBtnVisual()
         end
     })
 
@@ -6545,18 +6011,6 @@ do
         SyncToggleState = true,
         Mode = "Toggle",
         Text = "Auto Attack",
-    })
-
-    local RageBotShowBtnToggle = RageEnabledDep:AddToggle("RageBot_ShowButton", {
-        Text = "Screen Attack Button",
-        Default = true,
-        Callback = function(value)
-            getgenv().Config.ShowAttackButton = value
-            if getgenv().RageBotConfig then getgenv().RageBotConfig.ShowAttackButton = value end
-            if attackBtnContainer then
-                attackBtnContainer.Visible = (value == true)
-            end
-        end
     })
 
     local RageBotTeamCheckToggle = RageEnabledDep:AddToggle("RageBot_TeamCheck", {
@@ -6733,7 +6187,8 @@ do
     })
     MeleeTPDep:SetupDependencies({ { RageBotToggle, true }, { RageMethodDropdown, "Normal" }, { WeaponSlotDropdown, "Melee" } })
 
-    local AntiHitToggle = RageEnabledDep:AddToggle("RageBot_AntiHit", {
+    local AntiHitToggleDep = RageBotSection:AddDependencyBox()
+    local AntiHitToggle = AntiHitToggleDep:AddToggle("RageBot_AntiHit", {
         Text = "AntiHit",
         Default = false,
         Callback = function(value)
@@ -6747,6 +6202,10 @@ do
         SyncToggleState = true,
         Mode = "Toggle",
         Text = "AntiHit",
+    })
+    AntiHitToggleDep:SetupDependencies({
+        { RageBotToggle, true },
+        { WeaponSlotDropdown, function(v) return v ~= "Knife" end }
     })
 
     local AntiHitDep = RageBotSection:AddDependencyBox()
@@ -6772,7 +6231,11 @@ do
             getgenv().RageBotConfig.AntiHitStayDuration = value
         end
     })
-    AntiHitDep:SetupDependencies({ { RageBotToggle, true }, { AntiHitToggle, true } })
+    AntiHitDep:SetupDependencies({
+        { RageBotToggle, true },
+        { AntiHitToggle, true },
+        { WeaponSlotDropdown, function(v) return v ~= "Knife" end }
+    })
 
     task.spawn(function()
         local repS = cloneref(game:GetService("ReplicatedStorage"))
@@ -6792,6 +6255,33 @@ do
         local MechanicsController = nil
         local KnifeModule = nil
 
+        local BuildShotPayload
+        local function installKnifeHook()
+            if KnifeModule and not getgenv().KnifeHooked_RageBot then
+                getgenv().KnifeHooked_RageBot = true
+                if not getgenv()._KETY_OrigKnifeStartAiming then
+                    getgenv()._KETY_OrigKnifeStartAiming = KnifeModule.StartAiming
+                end
+                getgenv()._KETY_LastKnifeRef = KnifeModule
+                local old_knife = getgenv()._KETY_OrigKnifeStartAiming
+                KnifeModule.StartAiming = function(self, ...)
+                    if getgenv()._KETY_GenN ~= _KETY_Gen then
+                        return old_knife(self, ...)
+                    end
+                    local originCF = currentTargetDesyncCF
+                    if getgenv().Config and getgenv().Config.Enabled and getgenv().Config.WeaponSlot == "Knife" and currentTargetPart and originCF then
+                        local results = {old_knife(self, ...)}
+                        if results[1] == true and results[2] == "StartAiming" then
+                            results[3] = BuildShotPayload(originCF.Position, currentTargetPart.Position, currentTargetPart)
+                            return unpack(results)
+                        end
+                        return unpack(results)
+                    end
+                    return old_knife(self, ...)
+                end
+            end
+        end
+
         task.spawn(function()
             pcall(function()
                 local ps = lplr:WaitForChild("PlayerScripts", 5)
@@ -6808,7 +6298,10 @@ do
                     local modules = ps:WaitForChild("Modules", 5)
                     local items = modules and modules:WaitForChild("Items", 5)
                     local km = items and items:WaitForChild("Knife", 5)
-                    if km then KnifeModule = require(km) end
+                    if km then
+                        KnifeModule = require(km)
+                        installKnifeHook()
+                    end
                 end
             end)
         end)
@@ -6834,14 +6327,51 @@ do
             end)
         end)
 
+        local function encodeUnclampedDeg(pitchDeg, yawDeg)
+            pitchDeg = pitchDeg % 360
+            yawDeg = yawDeg % 360
+            local pVal = math.floor(math.rad(pitchDeg) / (2 * math.pi) * 256 + 0.5) % 256
+            local yVal = math.floor(math.rad(yawDeg) / (2 * math.pi) * 256 + 0.5) % 256
+            pVal = math.clamp(pVal, 0, 1114111)
+            yVal = math.clamp(yVal, 0, 1114111)
+            return utf8.char(pVal) .. utf8.char(yVal)
+        end
+
         if util and not getgenv()._ragebotUtilHooked then
             getgenv()._ragebotUtilHooked = true
-            local oldEncode = util.EncodeCameraRotation
-            util.EncodeCameraRotation = function(self, rot)
-                if getgenv().Config and getgenv().Config.Enabled and getgenv().Config.WeaponSlot == "Knife" and currentTargetYaw and typeof(rot) == "Vector2" then
-                    rot = Vector2.new(currentTargetPitch or 0, currentTargetYaw)
+            if not getgenv()._KETY_OrigEncodeCamRot then
+                getgenv()._KETY_OrigEncodeCamRot = util.EncodeCameraRotation
+            end
+            getgenv()._KETY_LastUtilRef = util
+            local oldEncode = getgenv()._KETY_OrigEncodeCamRot
+            util.EncodeCameraRotation = function(self, rot, ...)
+                if getgenv()._KETY_GenN ~= _KETY_Gen then
+                    return oldEncode(self, rot, ...)
                 end
-                return oldEncode(self, rot)
+                local cfg = getgenv().Config
+                if cfg and cfg.Enabled then
+                    if cfg.WeaponSlot == "Knife" and currentTargetYaw then
+                        if typeof(rot) == "Vector2" then
+                            rot = Vector2.new(rot.X, currentTargetYaw)
+                        elseif typeof(self) == "Vector2" then
+                            self = Vector2.new(self.X, currentTargetYaw)
+                        elseif type(rot) == "number" then
+                            return oldEncode(self, rot, currentTargetYaw, ...)
+                        end
+                    elseif cfg.WeaponSlot ~= "Knife" and getgenv()._KETY_RageCamOverride then
+                        local ov = getgenv()._KETY_RageCamOverride
+                        local pRad = ov.pitchRad or math.rad(ov.pitchDeg)
+                        local yRad = ov.yawRad or math.rad(ov.yawDeg)
+                        if typeof(rot) == "Vector2" then
+                            rot = Vector2.new(pRad, yRad)
+                        elseif typeof(self) == "Vector2" then
+                            self = Vector2.new(pRad, yRad)
+                        elseif type(rot) == "number" then
+                            return oldEncode(self, pRad, yRad, ...)
+                        end
+                    end
+                end
+                return oldEncode(self, rot, ...)
             end
         end
 
@@ -6851,22 +6381,26 @@ do
                 return function(self, ...)
                     local cfg = getgenv().Config
                     local knifeMode = cfg and cfg.Enabled and cfg.WeaponSlot == "Knife" and currentTargetYaw
-                    if not kiciaActive and not knifeMode then
+                    local rageCamOv = cfg and cfg.Enabled and cfg.WeaponSlot ~= "Knife" and getgenv()._KETY_RageCamOverride
+                    if not kiciaActive and not knifeMode and not rageCamOv then
                         return oldNamecall(self, ...)
                     end
                     if checkcaller() then return oldNamecall(self, ...) end
-                    if knifeMode and camRemote and self == camRemote then
-                        local encoded = util and util:EncodeCameraRotation(Vector2.new(currentTargetPitch or 0, currentTargetYaw))
-                        if encoded then
-                            return oldNamecall(self, encoded, nil)
-                        end
-                    end
                     local sname = self.Name
                     if sname == "UpdateState" and kiciaActive and enum and (...) == enum:ToEnum("IsCrouching") then return oldNamecall(self, (...), true) end
-                    if sname == "UpdateCameraRotation" and knifeMode then
-                        local encoded = util and util:EncodeCameraRotation(Vector2.new(currentTargetPitch or 0, currentTargetYaw))
-                        if encoded then
-                            return oldNamecall(self, encoded, nil)
+                    if (camRemote and self == camRemote) or sname == "UpdateCameraRotation" then
+                        if knifeMode then
+                            local camP = 0
+                            pcall(function()
+                                local cam = ws and ws.CurrentCamera
+                                if cam then camP = select(1, cam.CFrame:ToOrientation()) end
+                            end)
+                            local encoded = util and util:EncodeCameraRotation(Vector2.new(camP, currentTargetYaw))
+                            if encoded then
+                                return oldNamecall(self, encoded, nil)
+                            end
+                        elseif rageCamOv then
+                            return oldNamecall(self, encodeUnclampedDeg(rageCamOv.pitchDeg, rageCamOv.yawDeg), nil)
                         end
                     end
                     return oldNamecall(self, ...)
@@ -6881,9 +6415,12 @@ do
             end)
         end
 
-        local function BuildShotPayload(origin, target, part)
-            local aim_cf = util:EncodeCFrame(CFrame.new(origin, target))
-            if getgenv().Config and getgenv().Config.WeaponSlot == "Knife" and currentTargetYaw and aim_cf then aim_cf[utf8.char(4)] = currentTargetYaw; aim_cf[utf8.char(5)] = currentTargetRoll or 0 end
+        BuildShotPayload = function(origin, target, part)
+            local isKnifeMode = getgenv().Config and getgenv().Config.WeaponSlot == "Knife" and currentTargetYaw
+            local cf = isKnifeMode
+                and (CFrame.new(origin) * CFrame.fromOrientation(0, currentTargetYaw, currentTargetRoll or 0))
+                or CFrame.new(origin, target)
+            local aim_cf = util:EncodeCFrame(cf)
             return {
                 [utf8.char(0)] = aim_cf,
                 [utf8.char(1)] = aim_cf,
@@ -6892,21 +6429,7 @@ do
             }
         end
 
-        if KnifeModule and not getgenv().KnifeHooked_RageBot then
-            getgenv().KnifeHooked_RageBot = true
-            local old_knife = KnifeModule.StartAiming
-            KnifeModule.StartAiming = function(self, ...)
-                if getgenv().Config.WeaponSlot == "Knife" and currentTargetPart and currentDesyncCF then
-                    local results = {old_knife(self, ...)}
-                    if results[1] == true and results[2] == "StartAiming" then
-                        results[3] = BuildShotPayload(currentDesyncCF.Position, currentTargetPart.Position, currentTargetPart)
-                        return unpack(results)
-                    end
-                    return unpack(results)
-                end
-                return old_knife(self, ...)
-            end
-        end
+        installKnifeHook()
 
         task.spawn(function()
             while getgenv()._KETY_GenN == _KETY_Gen do
@@ -6929,6 +6452,7 @@ do
         local KiciaInstanceHandle = getgenv().InstanceHandle or { new = function(x) return x end }
         local kiciaActive = false
         local kiciaLastPart = nil
+        local kiciaLastCollide = 0
 
         local function kiciaSetRepRoot(part, target)
             if not part or not sethiddenproperty_ then return false end
@@ -6983,6 +6507,11 @@ do
         local tpStartTime = 0
         local antiHitStart = 0
         local antiHitUntil = 0
+        local knifePhaseUntil = 0
+        local knifeInTp = false
+        local knifeAimingForced = false
+        local lastKnifeCamSent = 0
+        local lastNonKnifeCamSent = 0
         local DeflectingPlayers = getgenv().DeflectingPlayers or {}
         local function isPlayerParrying(player)
             if not player then return false end
@@ -7182,11 +6711,27 @@ do
             return cf
         end
 
-        runS.Heartbeat:Connect(function()
+        local _rbConn
+        _rbConn = runS.Heartbeat:Connect(function()
+            if getgenv()._KETY_GenN ~= _KETY_Gen then
+                pcall(function() _rbConn:Disconnect() end)
+                return
+            end
             if not getgenv().Config.Enabled then
+                if knifeAimingForced and MechanicsController then
+                    pcall(function() MechanicsController:EquippedItemInput("FinishAiming") end)
+                end
+                knifeAimingForced = false
+                knifePhaseUntil = 0
+                knifeInTp = false
+                currentTargetDesyncCF = nil
+                currentTargetPart = nil
+                currentTargetPitch, currentTargetYaw, currentTargetRoll = nil, nil, nil
                 if kiciaActive then
                     kiciaReset(lplr.Character and lplr.Character:FindFirstChild("HumanoidRootPart"))
                 end
+                getgenv()._KETY_KnifeTargetYaw = nil
+                getgenv()._KETY_RageCamOverride = nil
                 return
             end
             pcall(function()
@@ -7213,6 +6758,10 @@ do
                 end
                 if not myTeam then
                     currentTargetPitch, currentTargetYaw, currentTargetRoll = nil, nil, nil
+                    currentTargetDesyncCF = nil
+                    currentTargetPart = nil
+                    getgenv()._KETY_KnifeTargetYaw = nil
+                    getgenv()._KETY_RageCamOverride = nil
                     kiciaReset(myRoot)
                     return
                 end
@@ -7255,8 +6804,10 @@ do
             end
 
             local now = tick()
-            local isEscaping = getgenv().Config and getgenv().Config.AntiHit and (now >= antiHitStart and now < antiHitUntil)
-            local isAntiHitDelay = getgenv().Config and getgenv().Config.AntiHit and (now < antiHitStart)
+            local curSlot = getgenv().Config.WeaponSlot or "Primary"
+            local isKnife = (curSlot == "Knife")
+            local isEscaping = (not isKnife) and getgenv().Config and getgenv().Config.AntiHit and (now >= antiHitStart and now < antiHitUntil)
+            local isAntiHitDelay = (not isKnife) and getgenv().Config and getgenv().Config.AntiHit and (now < antiHitStart)
 
             local autoAttack = (getgenv().Config and getgenv().Config.AutoAttack ~= false)
             local isManualClick = false
@@ -7265,8 +6816,7 @@ do
                     isManualClick = uis:IsMouseButtonPressed(Enum.UserInputType.MouseButton1)
                 end
             end)
-            local isAttackButtonHeld = (getgenv()._RageAttackHeld == true)
-            local canAttack = autoAttack or isAttackButtonHeld or isManualClick
+            local canAttack = autoAttack or isManualClick
 
             local canTarget = getgenv().Config.Enabled
                 and canAttack
@@ -7280,23 +6830,57 @@ do
                 and (not isPlayerParrying(targetPlayer))
                 and item ~= nil
 
+            if not isKnife and knifeAimingForced then
+                knifeAimingForced = false
+                knifePhaseUntil = 0
+                knifeInTp = false
+                if MechanicsController then
+                    pcall(function() MechanicsController:EquippedItemInput("FinishAiming") end)
+                end
+            end
+
+            local inKnifeTpWindow = false
+            local kNow = os.clock()
+            if isKnife then
+                if canTarget then
+                    if knifePhaseUntil == 0 then
+                        knifeInTp = true
+                        knifePhaseUntil = kNow
+                    elseif (kNow - knifePhaseUntil + 1e-6) >= 0.01 then
+                        knifeInTp = not knifeInTp
+                        knifePhaseUntil = kNow
+                    end
+                    inKnifeTpWindow = knifeInTp
+                else
+                    knifePhaseUntil = 0
+                    knifeInTp = false
+                end
+            end
+
+            local shouldTpToTarget = canTarget and ((not isKnife) or inKnifeTpWindow)
+
             local desyncCF
             local kiciaTarget = nil
+            local targetOrientCF = nil
             if canTarget then
-
                 local baseCFrame = targetRoot.CFrame
                 local p, y, r = baseCFrame:ToOrientation()
-                currentTargetPitch, currentTargetYaw, currentTargetRoll = p, y, r
+                currentTargetPitch, currentTargetYaw, currentTargetRoll = 0, y, r
+                targetOrientCF = baseCFrame - baseCFrame.Position
+                currentTargetPart = targetPart
+                getgenv()._KETY_KnifeTargetYaw = isKnife and y or nil
+            end
 
-
-                local curSlot = getgenv().Config.WeaponSlot or "Primary"
+            if shouldTpToTarget then
+                local baseCFrame = targetRoot.CFrame
+                local orientCF = targetOrientCF or (baseCFrame - baseCFrame.Position)
                 if isKicia then
                     -- Kicia: 接着パーツへ NoDelaySnap 方式でスナップ（オフセット無し）
                     local kiciaPart = resolveKiciaAttachPart(targetPlayer.Character)
                     if kiciaPart then
                         local attachPos = kiciaPart.Position + Vector3.new(0, -0.7, 0.05)
                         if curSlot == "Knife" then
-                            desyncCF = CFrame.new(attachPos) * (baseCFrame - baseCFrame.Position)
+                            desyncCF = CFrame.new(attachPos) * orientCF
                         elseif (attachPos - targetPart.Position).Magnitude > 0.001 then
                             desyncCF = CFrame.lookAt(attachPos, targetPart.Position)
                         else
@@ -7320,12 +6904,7 @@ do
 
                 local desyncPos = (baseCFrame * CFrame.new(ox, oy, oz)).Position
                 if curSlot == "Knife" then
-                    local lookTarget = Vector3.new(targetPart.Position.X, desyncPos.Y, targetPart.Position.Z)
-                    if (desyncPos - lookTarget).Magnitude > 0.001 then
-                        desyncCF = CFrame.new(desyncPos) * (baseCFrame - baseCFrame.Position)
-                    else
-                        desyncCF = CFrame.new(desyncPos) * (baseCFrame - baseCFrame.Position)
-                    end
+                    desyncCF = CFrame.new(desyncPos) * orientCF
                 else
                     if (desyncPos - targetPart.Position).Magnitude > 0.001 then
                         desyncCF = CFrame.lookAt(desyncPos, targetPart.Position)
@@ -7334,14 +6913,23 @@ do
                     end
                 end
                 end
+                currentTargetDesyncCF = desyncCF
             else
-                currentTargetPitch, currentTargetYaw, currentTargetRoll = nil, nil, nil
+                if not (isKnife and canTarget) then
+                    currentTargetPitch, currentTargetYaw, currentTargetRoll = nil, nil, nil
+                    currentTargetPart = nil
+                    currentTargetDesyncCF = nil
+                    getgenv()._KETY_KnifeTargetYaw = nil
+                end
+                if isKnife or (not shouldTpToTarget) then
+                    getgenv()._KETY_RageCamOverride = nil
+                end
                 kiciaReset(myRoot)
                 if getgenv().Config.Method == "KillRagers" then
                     desyncCF = krStep(myRoot) or myRoot.CFrame
                 elseif tc == false then
                     desyncCF = myRoot.CFrame + Vector3.new(0, 900000000, 0)
-                elseif getgenv().Config.DevMode then
+                elseif (not isKnife) and getgenv().Config.DevMode then
                     desyncCF = targetRoot and (targetRoot.CFrame + Vector3.new(0, 5, 0)) or myRoot.CFrame
                 else
                     local randomDir = Vector3.new(
@@ -7363,21 +6951,60 @@ do
             local oldCF     = myRoot.CFrame
             local oldVel    = myRoot.Velocity
             local oldRotVel = myRoot.RotVelocity
+            if (not isKnife) and shouldTpToTarget and targetPart then
+                local dx = targetPart.Position.X - desyncCF.Position.X
+                local dy = targetPart.Position.Y - desyncCF.Position.Y
+                local dz = targetPart.Position.Z - desyncCF.Position.Z
+                local dist3 = math.sqrt(dx * dx + dy * dy + dz * dz)
+                local pitchTowardRad = (dist3 >= 0.001) and math.asin(math.clamp(dy / dist3, -1, 1)) or 0
+                local pitchTowardDeg = math.deg(pitchTowardRad) % 360
+                local yawToward
+                if dx * dx + dz * dz >= 0.0001 then
+                    yawToward = math.atan2(-dx, -dz)
+                else
+                    local rdx = targetPart.Position.X - oldCF.Position.X
+                    local rdz = targetPart.Position.Z - oldCF.Position.Z
+                    if rdx * rdx + rdz * rdz >= 0.0001 then
+                        yawToward = math.atan2(-rdx, -rdz)
+                    else
+                        yawToward = select(2, targetRoot.CFrame:ToOrientation())
+                    end
+                end
+                local yawTowardRad = yawToward % (2 * math.pi)
+                local yawTowardDeg = math.deg(yawTowardRad)
+                getgenv()._KETY_RageCamOverride = {
+                    pitchDeg = pitchTowardDeg,
+                    yawDeg = yawTowardDeg,
+                    pitchRad = pitchTowardRad,
+                    yawRad = yawTowardRad,
+                }
+                if camRemote and (os.clock() - lastNonKnifeCamSent >= 0.02) then
+                    lastNonKnifeCamSent = os.clock()
+                    pcall(function() camRemote:FireServer(encodeUnclampedDeg(pitchTowardDeg, yawTowardDeg), nil) end)
+                end
+            else
+                getgenv()._KETY_RageCamOverride = nil
+                lastNonKnifeCamSent = 0
+            end
             myRoot.CFrame = desyncCF
             if ffaPickup then getgenv().FFA.Move(desyncCF.Position) end
             if kiciaTarget then
                 -- NoDelaySnap 方式: 物理レプリケーションルートを接着パーツに差し替え
                 if setsimulationradius_ then pcall(setsimulationradius_, math.huge, math.huge) end
-                local myChar = lplr.Character
-                if myChar then
-                    for _, p in ipairs(myChar:GetDescendants()) do
-                        if p:IsA("BasePart") then p.CanCollide = false end
+                local kcNow = os.clock()
+                if kiciaLastPart ~= kiciaTarget or kcNow - kiciaLastCollide >= 0.5 then
+                    kiciaLastCollide = kcNow
+                    local myChar = lplr.Character
+                    if myChar then
+                        for _, p in ipairs(myChar:GetDescendants()) do
+                            if p:IsA("BasePart") then p.CanCollide = false end
+                        end
                     end
-                end
-                local tChar = kiciaTarget.Parent
-                if tChar then
-                    for _, p in ipairs(tChar:GetDescendants()) do
-                        if p:IsA("BasePart") then p.CanCollide = false end
+                    local tChar = kiciaTarget.Parent
+                    if tChar then
+                        for _, p in ipairs(tChar:GetDescendants()) do
+                            if p:IsA("BasePart") then p.CanCollide = false end
+                        end
                     end
                 end
                 if kiciaLastPart ~= kiciaTarget then
@@ -7412,13 +7039,17 @@ do
                 pcall(function() runS:UnbindFromRenderStep("__restore") end)
             end)
 
-            if (not canTarget) or isAntiHitDelay then
-                lastTarget = nil
-                tpStartTime = 0
-                if MechanicsController and getgenv().Config.WeaponSlot == "Knife" then
-                    pcall(function()
-                        MechanicsController:EquippedItemInput("FinishAiming")
-                    end)
+            if isKnife and shouldTpToTarget and item ~= nil and MechanicsController then
+                pcall(function()
+                    MechanicsController:EquippedItemInput("StartAiming")
+                end)
+                knifeAimingForced = true
+            end
+
+            if (not shouldTpToTarget) or (not isKnife and isAntiHitDelay) then
+                if not canTarget then
+                    lastTarget = nil
+                    tpStartTime = 0
                 end
                 return
             end
@@ -7426,17 +7057,18 @@ do
             currentTargetPart = targetPart
             currentDesyncCF = desyncCF
 
-            if lastTarget ~= targetPlayer or tpStartTime == 0 then
-                lastTarget = targetPlayer
-                tpStartTime = tick()
+            if not isKnife then
+                if lastTarget ~= targetPlayer or tpStartTime == 0 then
+                    lastTarget = targetPlayer
+                    tpStartTime = tick()
+                end
+
+                local minTpDelay = (autoAttack and 0.15) or 0.05
+                if tick() - tpStartTime < minTpDelay then return end
             end
 
-            local isKnife = (getgenv().Config.WeaponSlot == "Knife")
-            local minTpDelay = isKnife and 0.05 or ((autoAttack and 0.15) or 0.05)
-            if tick() - tpStartTime < minTpDelay then return end
-
             if not canAttack then
-                if isKnife and MechanicsController then
+                if (not isKnife) and MechanicsController then
                     pcall(function()
                         MechanicsController:EquippedItemInput("FinishAiming")
                     end)
@@ -7447,15 +7079,10 @@ do
             if tick() - lastFire < getgenv().Config.FireRate then return end
             lastFire = tick()
 
-            if isKnife and MechanicsController then
-                pcall(function()
-                    MechanicsController:EquippedItemInput("StartAiming")
-                end)
-            end
-
             local originPos = desyncCF.Position
             local targetPos = targetPart.Position
-            local aimCF    = (isKnife and currentTargetYaw) and (CFrame.new(originPos) * CFrame.fromOrientation(currentTargetPitch or 0, currentTargetYaw, currentTargetRoll or 0)) or CFrame.lookAt(originPos, targetPos)
+            local aimCF    = (isKnife and currentTargetYaw) and (CFrame.new(originPos) * CFrame.fromOrientation(0, currentTargetYaw, currentTargetRoll or 0)) or CFrame.lookAt(originPos, targetPos)
+            local encodedAimCF = util:EncodeCFrame(aimCF)
             local randomOffset = Vector3.new(
                 (math.random() - 0.5) * 0.1,
                 (math.random() - 0.5) * 0.1,
@@ -7465,20 +7092,29 @@ do
             local objSpaceHeadOffset = targetPart.CFrame:ToObjectSpace(CFrame.new(aimedPos))
             local cameradata = {}
             cameradata[utf8.char(1)] = {
-                [utf8.char(0)] = util:EncodeCFrame(aimCF),
-                [utf8.char(1)] = util:EncodeCFrame(aimCF),
+                [utf8.char(0)] = encodedAimCF,
+                [utf8.char(1)] = encodedAimCF,
                 [utf8.char(2)] = targetPart,
                 [utf8.char(3)] = util:EncodeCFrame(objSpaceHeadOffset)
             }
             if isKnife and camRemote and currentTargetYaw then
                 pcall(function()
-                    local enc = util:EncodeCameraRotation(Vector2.new(currentTargetPitch or 0, currentTargetYaw))
+                    local camP = 0
+                    local cam = ws and ws.CurrentCamera
+                    if cam then camP = select(1, cam.CFrame:ToOrientation()) end
+                    local enc = util:EncodeCameraRotation(Vector2.new(camP, currentTargetYaw))
                     camRemote:FireServer(enc, nil)
+                end)
+            elseif (not isKnife) and camRemote and getgenv()._KETY_RageCamOverride then
+                local ov = getgenv()._KETY_RageCamOverride
+                lastNonKnifeCamSent = os.clock()
+                pcall(function()
+                    camRemote:FireServer(encodeUnclampedDeg(ov.pitchDeg, ov.yawDeg), nil)
                 end)
             end
 
-            -- AntiHit: FireServer の前にタイマーをセット（撃つ前にTP予約）
-            if getgenv().Config and getgenv().Config.AntiHit then
+            -- AntiHit: FireServer の前にタイマーをセット（撃つ前にTP予約、Knife時は使わない）
+            if (not isKnife) and getgenv().Config and getgenv().Config.AntiHit then
                 local now = tick()
                 local stayDur = getgenv().Config.AntiHitStayDuration or 0.15
                 antiHitStart = now + stayDur
@@ -7492,6 +7128,7 @@ do
                 nil
             )
         end)
+        if _ketyConns then table.insert(_ketyConns, _rbConn) end
     end)
 
     -- ===== FFA =====
@@ -7591,6 +7228,13 @@ do
         return utf8.char(pVal) .. utf8.char(yVal)
     end
 
+    local function isRageCamOverriding()
+        return getgenv().Config and getgenv().Config.Enabled and (
+            (getgenv().Config.WeaponSlot == "Knife" and getgenv()._KETY_KnifeTargetYaw)
+            or (getgenv().Config.WeaponSlot ~= "Knife" and getgenv()._KETY_RageCamOverride)
+        )
+    end
+
     local function triggerGlitchPitch()
         if glitchTask then
             pcall(task.cancel, glitchTask)
@@ -7599,19 +7243,19 @@ do
         glitchTask = task.spawn(function()
             glitchPitchVal = 0
             pitchOverride = 0
-            if aaEnabled and camRemote then
+            if aaEnabled and camRemote and not isRageCamOverriding() then
                 pcall(function() camRemote:FireServer(encodeUnclamped(0, yawOverride), nil) end)
             end
             task.wait(0.2)
             glitchPitchVal = 74568
             pitchOverride = 74568
-            if aaEnabled and camRemote then
+            if aaEnabled and camRemote and not isRageCamOverriding() then
                 pcall(function() camRemote:FireServer(encodeUnclamped(74568, yawOverride), nil) end)
             end
             task.wait(0.1)
             glitchPitchVal = 99999
             pitchOverride = 99999
-            if aaEnabled and camRemote then
+            if aaEnabled and camRemote and not isRageCamOverriding() then
                 pcall(function() camRemote:FireServer(encodeUnclamped(99999, yawOverride), nil) end)
             end
             glitchTask = nil
@@ -7696,7 +7340,8 @@ do
     if not getgenv()._antiAimHooked and getgenv().KETY_HookNamecall then
         getgenv().KETY_HookNamecall({"FireServer"}, function(oldNamecall)
             return function(self, ...)
-                if aaEnabled and camRemote ~= nil and self == camRemote and not checkcaller() then
+                local isRageKnife = isRageCamOverriding()
+                if aaEnabled and not isRageKnife and camRemote ~= nil and self == camRemote and not checkcaller() then
                     local encoded = encodeUnclamped(pitchOverride, yawOverride)
                     return oldNamecall(self, encoded, nil)
                 end
@@ -7736,7 +7381,8 @@ do
             toggleVal = (toggleVal == 4999) and 0 or 4999
             if pitchMode == "Random" then pitchOverride = math.random(0, 360) end
             if yawMode == "Random" then yawOverride = math.random(0, 360) end
-            if camRemote then
+            local isRageKnife = isRageCamOverriding()
+            if camRemote and not isRageKnife then
                 local p, y = pitchOverride, yawOverride % 360
                 pcall(function() camRemote:FireServer(encodeUnclamped(p, y), nil) end)
             end
@@ -8928,12 +8574,25 @@ end
 
 -- ViewModel Cosmetic Application & Reloader (ev, ew, eA in あいうえお5)
 local _vmRestoreDatas = {}
-local function _applyVmCosmetics(wn, dataTbl, encFn)
+local _buildingWep = nil
+local function _applyVmCosmetics(wn, dataTbl, encFn, includeName)
     local sel = _eq[wn]
     if not sel or not dataTbl then return dataTbl end
     encFn = encFn or function(x) return x end
-    if sel.Skin and sel.Skin.Name then
-        dataTbl[encFn("Name")] = sel.Skin.Name == _noneCosmetic and wn or sel.Skin.Name
+    if includeName and sel.Skin and sel.Skin.Name then
+        if sel.Skin.Name == _noneCosmetic then
+            dataTbl[encFn("Name")] = wn
+            dataTbl[encFn("Skin")] = nil
+        else
+            dataTbl[encFn("Name")] = sel.Skin.Name
+            dataTbl[encFn("Skin")] = { Name = sel.Skin.Name }
+        end
+    elseif sel.Skin and sel.Skin.Name then
+        if sel.Skin.Name == _noneCosmetic then
+            dataTbl[encFn("Skin")] = nil
+        else
+            dataTbl[encFn("Skin")] = { Name = sel.Skin.Name }
+        end
     end
     if sel.Wrap and sel.Wrap.Name then
         if sel.Wrap.Name == _noneCosmetic then
@@ -8981,7 +8640,7 @@ local function _reloadViewModel(wn)
                     end)()
                     local newData
                     if _eq[wn] then
-                        newData = _applyVmCosmetics(wn, { Name = wn }, nil)
+                        newData = _applyVmCosmetics(wn, table.clone(restoreData or data), nil, true)
                     else
                         newData = restoreData or data
                     end
@@ -9060,7 +8719,7 @@ pcall(function()
                             if not _vmRestoreDatas[wn] then
                                 _vmRestoreDatas[wn] = table.clone(dTbl)
                             end
-                            _applyVmCosmetics(wn, dTbl, _encKey)
+                            _applyVmCosmetics(wn, dTbl, _encKey, true)
                         end
                     end
                 end)
@@ -9069,17 +8728,40 @@ pcall(function()
     end
 end)
 
--- Fallback hook on ClientViewModel.new
+-- Hook ClientItem._CreateViewModel before ViewModel module selection
+if _clientItem and rawget(_clientItem, "_CreateViewModel") then
+    local _origCreateVM = rawget(_clientItem, "_CreateViewModel")
+    rawset(_clientItem, "_CreateViewModel", function(self, vmRef)
+        local wn = self and rawget(self, "Name")
+        local wp = self and self.ClientFighter and self.ClientFighter.Player
+        _buildingWep = (wp == _lp) and wn or nil
+        if wp == _lp and wn and _eq[wn] and type(vmRef) == "table" then
+            pcall(function()
+                local dk = _encKey("Data")
+                local dTbl = vmRef[dk] or vmRef.Data
+                local useEnc = vmRef[dk] ~= nil
+                if type(dTbl) == "table" then
+                    _applyVmCosmetics(wn, dTbl, useEnc and _encKey or nil, true)
+                end
+            end)
+        end
+        local res = _origCreateVM(self, vmRef)
+        _buildingWep = nil
+        return res
+    end)
+end
+
+-- Fallback hook on ClientViewModel.new (do not mutate Name here to avoid ViewModel class/model mismatch)
 if _clientViewModel and _clientViewModel.new then
     local _origVmNew = _clientViewModel.new
     _clientViewModel.new = function(repData, cliItm)
         pcall(function()
             local wp = cliItm and cliItm.ClientFighter and cliItm.ClientFighter.Player
-            local wn = cliItm and cliItm.Name
+            local wn = _buildingWep or (cliItm and cliItm.Name)
             if wp == _lp and wn and _eq[wn] and type(repData) == "table" then
                 local dk = _encKey("Data")
                 repData[dk] = repData[dk] or {}
-                _applyVmCosmetics(wn, repData[dk], _encKey)
+                _applyVmCosmetics(wn, repData[dk], _encKey, false)
             end
         end)
         return _origVmNew(repData, cliItm)
@@ -12032,9 +11714,11 @@ local AutoExecSection = Tabs.Config:AddLeftGroupbox("Auto Execute")
 
 local function getAutoExecCode()
     local key = tostring(getgenv().SCRIPT_KEY or "")
-    local url = "https://api.jnkie.com/api/v1/luascripts/public/d5ea756428802c506bf03e43cbd7e64f054d50c8921bcbe55f0bfbe46b1802a9/download"
-    local body = 'local _g = getgenv()\nif _g._KETY_AEJobId == game.JobId then return end\n_g._KETY_AEJobId = game.JobId\n_g._KETY_AutoExecOn = true\nif not game:IsLoaded() then game.Loaded:Wait() end\npcall(function() if _g._KETY_Cleanup then _g._KETY_Cleanup() end end)\ntask.wait(5 + math.random() * 25)\ngetgenv().SCRIPT_KEY = %q\nfor i = 1, 8 do\n local ok, src = pcall(game.HttpGet, game, %q)\n if ok and type(src) == "string" and #src > 0 then\n  local f = loadstring(src)\n  if f then local ok2 = pcall(f) if ok2 then break end end\n end\n task.wait(3 + i * 2 + math.random() * 5)\nend'
-    return string.format(body, tostring(key), url)
+    local defaultUrl = "https://api.jnkie.com/api/v1/luascripts/public/d5ea756428802c506bf03e43cbd7e64f054d50c8921bcbe55f0bfbe46b1802a9/download"
+    local customUrl = (type(getgenv()._KETY_AutoExecUrl) == "string" and getgenv()._KETY_AutoExecUrl) or ""
+    local url = (customUrl ~= "") and customUrl or defaultUrl
+    local body = 'local _g = getgenv()\nif _g._KETY_AEJobId == game.JobId then return end\n_g._KETY_AEJobId = game.JobId\n_g._KETY_AutoExecOn = true\nif not game:IsLoaded() then game.Loaded:Wait() end\npcall(function() if _g._KETY_Cleanup then _g._KETY_Cleanup() end end)\ntask.wait(1 + math.random() * 9)\n_g.SCRIPT_KEY = %q\n_g._KETY_AutoExecUrl = %q\nlocal src = nil\nif type(isfile) == "function" and type(readfile) == "function" then\n for _, p in ipairs({ "KETY/script.lua", "NewModpack_Luna.lua" }) do\n  if isfile(p) then\n   local okR, r = pcall(readfile, p)\n   if okR and type(r) == "string" and #r > 0 then src = r break end\n  end\n end\nend\nif not src then\n local okH, res = pcall(game.HttpGet, game, %q)\n if okH and type(res) == "string" and #res > 0 then src = res end\nend\nif src then\n local f = loadstring(src)\n if f then pcall(f) end\nend'
+    return string.format(body, key, customUrl, url)
 end
 
 local _aeQueued = false
