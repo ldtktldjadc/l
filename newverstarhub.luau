@@ -264,6 +264,9 @@ local cam = workspace.CurrentCamera
 
 -- Cleanup old instances for re-execution
 
+if getgenv().MyStarlightLibrary then
+    pcall(function() getgenv().MyStarlightLibrary:Unload() end)
+end
 if getgenv().MyLunaLibrary then
     pcall(function() getgenv().MyLunaLibrary:Unload() end)
 end
@@ -1452,18 +1455,18 @@ RunService.Heartbeat:Connect(function()
 end)
 
 
--- ========== LUNA UI ADAPTER ==========
+-- ========== STARLIGHT UI ADAPTER ==========
 local Library, Toggles, Options
 do
-    if getgenv()._KETY_LunaConns then
-        for _, c in ipairs(getgenv()._KETY_LunaConns) do
+    if getgenv()._KETY_StarlightConns then
+        for _, c in ipairs(getgenv()._KETY_StarlightConns) do
             pcall(function() c:Disconnect() end)
         end
     end
-    getgenv()._KETY_LunaConns = {}
-    local _lunaConns = getgenv()._KETY_LunaConns
+    getgenv()._KETY_StarlightConns = {}
+    local _slConns = getgenv()._KETY_StarlightConns
 
-    local function _wrapLunaSignal(sig)
+    local function _wrapSLSignal(sig)
         return setmetatable({}, {
             __index = function(_, k)
                 if k == "Connect" or k == "connect" then
@@ -1472,7 +1475,7 @@ do
                             _fixId()
                             return fn(...)
                         end)
-                        _lunaConns[#_lunaConns + 1] = c
+                        _slConns[#_slConns + 1] = c
                         return c
                     end
                 elseif k == "Once" or k == "once" then
@@ -1481,7 +1484,7 @@ do
                             _fixId()
                             return fn(...)
                         end)
-                        _lunaConns[#_lunaConns + 1] = c
+                        _slConns[#_slConns + 1] = c
                         return c
                     end
                 elseif k == "Wait" or k == "wait" then
@@ -1496,10 +1499,10 @@ do
         })
     end
 
-    local _lunaRS = setmetatable({
-        RenderStepped = _wrapLunaSignal(_RealRunService.RenderStepped),
-        Heartbeat = _wrapLunaSignal(_RealRunService.Heartbeat),
-        Stepped = _wrapLunaSignal(_RealRunService.Stepped),
+    local _slRS = setmetatable({
+        RenderStepped = _wrapSLSignal(_RealRunService.RenderStepped),
+        Heartbeat = _wrapSLSignal(_RealRunService.Heartbeat),
+        Stepped = _wrapSLSignal(_RealRunService.Stepped),
     }, {
         __index = function(_, k)
             local v = _RealRunService[k]
@@ -1510,10 +1513,10 @@ do
         end
     })
 
-    local _lunaUIS = setmetatable({
-        InputBegan = _wrapLunaSignal(_RealUIS.InputBegan),
-        InputEnded = _wrapLunaSignal(_RealUIS.InputEnded),
-        InputChanged = _wrapLunaSignal(_RealUIS.InputChanged),
+    local _slUIS = setmetatable({
+        InputBegan = _wrapSLSignal(_RealUIS.InputBegan),
+        InputEnded = _wrapSLSignal(_RealUIS.InputEnded),
+        InputChanged = _wrapSLSignal(_RealUIS.InputChanged),
     }, {
         __index = function(_, k)
             local v = _RealUIS[k]
@@ -1525,18 +1528,18 @@ do
     })
 
     local _realGame = game
-    local _lunaGame = setmetatable({}, {
+    local _slGame = setmetatable({}, {
         __index = function(_, k)
             if k == "GetService" or k == "getService" then
                 return function(_, name)
-                    if name == "RunService" then return _lunaRS end
-                    if name == "UserInputService" then return _lunaUIS end
+                    if name == "RunService" then return _slRS end
+                    if name == "UserInputService" then return _slUIS end
                     return _realGame:GetService(name)
                 end
             elseif k == "RunService" then
-                return _lunaRS
+                return _slRS
             elseif k == "UserInputService" then
-                return _lunaUIS
+                return _slUIS
             elseif k == "Players" then
                 return _realGame:GetService("Players")
             end
@@ -1553,22 +1556,20 @@ do
         end
     })
 
-    local LUNA_URL = "https://raw.githubusercontent.com/Nebula-Softworks/Luna-Interface-Suite/refs/heads/master/source.lua"
-    local Luna = nil
+    local STARLIGHT_URL = "https://raw.githubusercontent.com/Nebula-Softworks/Starlight-Interface-Suite/master/Source.lua"
+    local Starlight = nil
     do
-        local function _execLunaSource(src)
+        local function _execSLSource(src)
             if type(src) ~= "string" or #src < 10000 or not src:find("CreateWindow", 1, true) then
                 return nil
             end
             src = src:gsub("game%.Players", 'game:GetService("Players")')
-            src = src:gsub("ColorPickerV%.Color%s*=%s*Color3ToHex%(ColorPickerSettings%.Color%)", "ColorPickerV.Color = ColorPickerSettings.Color")
-            src = src:gsub("newNotification%.Icon%.Image%s*=%s*GetIcon%(data%.Icon, data%.ImageSource%)", 'newNotification.Icon.Image = GetIcon(data.Icon, data.ImageSource) or ""')
             local fn = loadstring(src)
             if not fn then return nil end
             if type(setfenv) == "function" then
                 local origEnv = (type(getfenv) == "function" and getfenv(fn)) or (type(getgenv) == "function" and getgenv()) or _G
-                local lunaEnv = setmetatable({ game = _lunaGame }, { __index = origEnv, __newindex = origEnv })
-                pcall(setfenv, fn, lunaEnv)
+                local slEnv = setmetatable({ game = _slGame }, { __index = origEnv, __newindex = origEnv })
+                pcall(setfenv, fn, slEnv)
             end
             local ok, lib = pcall(fn)
             if ok and type(lib) == "table" and type(lib.CreateWindow) == "function" then
@@ -1578,15 +1579,15 @@ do
         end
 
         for _ = 1, 3 do
-            local ok, res = pcall(function() return _realGame:HttpGet(LUNA_URL) end)
+            local ok, res = pcall(function() return _realGame:HttpGet(STARLIGHT_URL) end)
             if ok and type(res) == "string" then
-                Luna = _execLunaSource(res)
-                if Luna then break end
+                Starlight = _execSLSource(res)
+                if Starlight then break end
             end
             task.wait(0.5)
         end
     end
-    if not Luna then error("Failed to load Luna-Interface-Suite") end
+    if not Starlight then error("Failed to load Starlight-Interface-Suite") end
 
     Toggles = {}
     Options = {}
@@ -1598,9 +1599,9 @@ do
         Options = Options,
         Unloaded = false,
         ScreenGui = nil,
-        Luna = Luna,
+        Starlight = Starlight,
     }
-    getgenv().MyLunaLibrary = Library
+    getgenv().MyStarlightLibrary = Library
     getgenv().MyLinoriaLibrary = Library
 
     function Library:SafeCallback(f, ...)
@@ -1609,7 +1610,7 @@ do
         local ok, err = pcall(f, ...)
         _fixId()
         if not ok then
-            pcall(warn, "[KETY Luna] Callback error:", err)
+            pcall(warn, "[KETY Starlight] Callback error:", err)
         end
     end
 
@@ -1650,9 +1651,9 @@ do
                     end
                 end
                 db._visible = show
-                for _, inst in ipairs(db.instances) do
-                    if inst and inst.Parent then
-                        inst.Visible = show
+                for _, rec in ipairs(db.instances) do
+                    if rec.inst and rec.inst.Parent then
+                        rec.inst.Visible = show and rec.origVis or false
                     end
                 end
             end
@@ -1662,18 +1663,16 @@ do
     function Library:Notify(cfgOrText, duration)
         pcall(function()
             if type(cfgOrText) == "table" then
-                Luna:Notification({
+                Starlight:Notification({
                     Title = tostring(cfgOrText.Title or "KETY"),
                     Content = tostring(cfgOrText.Content or ""),
-                    Icon = cfgOrText.Icon or "view_in_ar",
-                    ImageSource = "Material",
+                    Duration = tonumber(cfgOrText.Duration or duration) or 3.5,
                 })
             else
-                Luna:Notification({
+                Starlight:Notification({
                     Title = "KETY",
                     Content = tostring(cfgOrText or ""),
-                    Icon = "view_in_ar",
-                    ImageSource = "Material",
+                    Duration = tonumber(duration) or 3.5,
                 })
             end
         end)
@@ -1983,12 +1982,12 @@ do
 
         local PickBtn = Instance.new("TextButton")
         PickBtn.Name = "KeyPicker_" .. tostring(Idx)
-        PickBtn.Size = UDim2.new(0, 40, 0, 20)
+        PickBtn.Size = UDim2.new(0, 38, 0, 18)
         PickBtn.AnchorPoint = Vector2.new(1, 0.5)
-        PickBtn.Position = UDim2.new(1, parentObj.Type == "Toggle" and -64 or -10, 0.5, 0)
+        PickBtn.Position = UDim2.new(1, parentObj.Type == "Toggle" and -54 or -8, 0.5, 0)
         PickBtn.BackgroundColor3 = Color3.fromRGB(32, 30, 38)
         PickBtn.Font = Enum.Font.GothamBold
-        PickBtn.TextSize = 10
+        PickBtn.TextSize = 9.5
         PickBtn.TextColor3 = Color3.fromRGB(220, 220, 230)
         PickBtn.Text = defKey
         PickBtn.AutoButtonColor = false
@@ -1996,7 +1995,7 @@ do
         if parentObj._row then
             PickBtn.Parent = parentObj._row
         end
-        Instance.new("UICorner", PickBtn).CornerRadius = UDim.new(0, 6)
+        Instance.new("UICorner", PickBtn).CornerRadius = UDim.new(0, 5)
         local pStroke = Instance.new("UIStroke", PickBtn)
         pStroke.Color = Color3.fromRGB(72, 68, 86)
         pStroke.Thickness = 1
@@ -2041,7 +2040,7 @@ do
             btn.Font = Enum.Font.GothamMedium
             btn.TextSize = 10
             btn.Text = Mode
-            btn.TextColor3 = (Mode == KeyPicker.Mode) and Color3.fromRGB(123, 201, 201) or Color3.fromRGB(220, 220, 230)
+            btn.TextColor3 = (Mode == KeyPicker.Mode) and Color3.fromRGB(147, 255, 239) or Color3.fromRGB(220, 220, 230)
             btn.ZIndex = 301
             ModeButtons[Mode] = btn
 
@@ -2050,7 +2049,7 @@ do
                 KeyPicker._held = false
                 if Mode == "Hold" then KeyPicker.Toggled = false end
                 for m, b in pairs(ModeButtons) do
-                    b.TextColor3 = (m == Mode) and Color3.fromRGB(123, 201, 201) or Color3.fromRGB(220, 220, 230)
+                    b.TextColor3 = (m == Mode) and Color3.fromRGB(147, 255, 239) or Color3.fromRGB(220, 220, 230)
                 end
                 ModeSelectOuter.Visible = false
                 if _openModeSelect == ModeSelectOuter then
@@ -2099,8 +2098,8 @@ do
             local txt = customText or (KeyPicker._picking and "...") or tostring(KeyPicker.Value or "None")
             if txt == "" or txt == "Unknown" then txt = "None" end
             PickBtn.Text = txt
-            local w = math.max(38, #txt * 6 + 14)
-            PickBtn.Size = UDim2.new(0, w, 0, 20)
+            local w = math.max(36, #txt * 6 + 12)
+            PickBtn.Size = UDim2.new(0, w, 0, 18)
         end
 
         function KeyPicker:GetState()
@@ -2131,7 +2130,7 @@ do
             end
             local state = (KeyPicker.SyncToggleState and parentObj) and (parentObj.Value == true) or KeyPicker:GetState()
             HudLabel.Text = string.format("[%s] %s (%s)", tostring(k), Info.Text or Idx, tostring(KeyPicker.Mode or "Toggle"))
-            HudLabel.TextColor3 = state and Color3.fromRGB(123, 201, 201) or Color3.fromRGB(210, 210, 220)
+            HudLabel.TextColor3 = state and Color3.fromRGB(147, 255, 239) or Color3.fromRGB(210, 210, 220)
             HudLabel.Visible = true
             _refreshKeybindHud()
         end
@@ -2180,7 +2179,7 @@ do
                 KeyPicker.Mode = Mode
                 if Mode == "Hold" then KeyPicker.Toggled = false end
                 for m, b in pairs(ModeButtons) do
-                    b.TextColor3 = (m == Mode) and Color3.fromRGB(123, 201, 201) or Color3.fromRGB(220, 220, 230)
+                    b.TextColor3 = (m == Mode) and Color3.fromRGB(147, 255, 239) or Color3.fromRGB(220, 220, 230)
                 end
             end
             KeyPicker:Display()
@@ -2247,28 +2246,40 @@ do
         return parentObj
     end
 
-    local function _makeContainerWrapper(lunaSec, sectionFrame, depEntry)
-        local Box = {}
+    local _autoUid = 0
+    local function _uid(prefix)
+        _autoUid = _autoUid + 1
+        return tostring(prefix or "el") .. "_" .. tostring(_autoUid)
+    end
 
-        local function _captureLast(beforeCount)
-            if not sectionFrame then return nil end
-            local ch = sectionFrame:GetChildren()
-            if #ch > beforeCount then
-                local inst = ch[#ch]
-                if depEntry and inst then
-                    depEntry.instances[#depEntry.instances + 1] = inst
-                    inst.Visible = (depEntry._visible == true)
+    local function _makeContainerWrapper(slGb, depEntry)
+        local Box = {}
+        local content = slGb.ParentingItem
+
+        local function _captureNew(beforeCount)
+            if not content then return nil end
+            local ch = content:GetChildren()
+            local visibleInst = nil
+            for i = beforeCount + 1, #ch do
+                local inst = ch[i]
+                if inst and inst:IsA("GuiObject") then
+                    local ov = inst.Visible
+                    if ov then visibleInst = inst end
+                    if depEntry then
+                        depEntry.instances[#depEntry.instances + 1] = { inst = inst, origVis = ov }
+                        inst.Visible = (depEntry._visible == true) and ov or false
+                    end
                 end
-                return inst
             end
-            return nil
+            return visibleInst or (ch[#ch] and ch[#ch]:IsA("GuiObject") and ch[#ch]) or nil
         end
 
-        local function _attachColorPicker(parentObj, cpIdx, cpInfo)
+        local function _attachColorPicker(parentObj, slParent, cpIdx, cpInfo)
             cpInfo = cpInfo or {}
             local defCol = cpInfo.Default or Color3.new(1, 1, 1)
-            local cpTitle = cpInfo.Title or ((parentObj._title and (parentObj._title .. " Color")) or cpIdx or "Color")
+            local cpTitle = cpInfo.Title or cpIdx or "Color"
             local ready = false
+            local suppress = false
             local ColorPicker = {
                 Value = defCol,
                 Transparency = cpInfo.Transparency or 0,
@@ -2277,25 +2288,34 @@ do
                 Callback = cpInfo.Callback or function() end,
                 Changed = nil,
             }
-            local before = sectionFrame and #sectionFrame:GetChildren() or 0
-            local lunaCP = lunaSec:CreateColorPicker({
-                Name = cpTitle,
-                Color = defCol,
-                Callback = function(col)
-                    if not ready or typeof(col) ~= "Color3" then return end
-                    ColorPicker.Value = col
-                    Library:SafeCallback(ColorPicker.Callback, col)
-                    Library:SafeCallback(ColorPicker.Changed, col)
-                end,
-            })
-            _captureLast(before)
+
+            local slCP = nil
+            if slParent and slParent.AddColorPicker then
+                slCP = slParent:AddColorPicker({
+                    CurrentValue = defCol,
+                    Transparency = cpInfo.Transparency or 0,
+                    Callback = function(col, trans)
+                        if not ready or suppress or typeof(col) ~= "Color3" then return end
+                        ColorPicker.Value = col
+                        if trans ~= nil then ColorPicker.Transparency = trans end
+                        Library:SafeCallback(ColorPicker.Callback, col)
+                        Library:SafeCallback(ColorPicker.Changed, col)
+                    end,
+                }, cpIdx or _uid("cp"))
+            end
             ready = true
 
             function ColorPicker:SetValueRGB(col, trans)
                 if typeof(col) ~= "Color3" then return end
                 ColorPicker.Value = col
                 if trans ~= nil then ColorPicker.Transparency = trans end
-                pcall(function() lunaCP:Set({ Color = col }) end)
+                if slCP and slCP.Set then
+                    suppress = true
+                    pcall(function() slCP:Set({ CurrentValue = col, Transparency = ColorPicker.Transparency }) end)
+                    suppress = false
+                end
+                Library:SafeCallback(ColorPicker.Callback, col)
+                Library:SafeCallback(ColorPicker.Changed, col)
             end
 
             function ColorPicker:SetValue(hsv)
@@ -2320,6 +2340,7 @@ do
             Info = Info or {}
             local initVal = (Info.Default == true)
             local ready = false
+            local suppress = false
             local Toggle = {
                 Value = initVal,
                 Type = "Toggle",
@@ -2329,13 +2350,14 @@ do
                 _title = Info.Text or Idx,
             }
 
-            local before = sectionFrame and #sectionFrame:GetChildren() or 0
-            local lunaTgl = lunaSec:CreateToggle({
+            local before = content and #content:GetChildren() or 0
+            local slTgl = slGb:CreateToggle({
                 Name = Info.Text or Idx,
-                Description = Info.Tooltip,
+                Tooltip = Info.Tooltip,
                 CurrentValue = initVal,
+                Style = 2,
                 Callback = function(newState)
-                    if not ready then return end
+                    if not ready or suppress then return end
                     newState = not not newState
                     if Toggle.Value == newState then return end
                     Toggle.Value = newState
@@ -2349,15 +2371,19 @@ do
                     Library:SafeCallback(Toggle.Changed, newState)
                     Library:UpdateDependencyBoxes()
                 end,
-            })
-            Toggle._row = _captureLast(before)
+            }, Idx or _uid("tgl"))
+            Toggle._row = _captureNew(before)
             ready = true
 
             function Toggle:SetValue(Bool)
                 Bool = not not Bool
                 if Toggle.Value == Bool then return end
                 Toggle.Value = Bool
-                pcall(function() lunaTgl:UpdateState(Bool) end)
+                if slTgl and slTgl.Set then
+                    suppress = true
+                    pcall(function() slTgl:Set({ CurrentValue = Bool }) end)
+                    suppress = false
+                end
                 for _, Addon in ipairs(Toggle.Addons) do
                     if Addon.Type == "KeyPicker" and Addon.SyncToggleState then
                         Addon.Toggled = Bool
@@ -2379,7 +2405,7 @@ do
             end
 
             function Toggle:AddColorPicker(cpIdx, cpInfo)
-                return _attachColorPicker(Toggle, cpIdx, cpInfo)
+                return _attachColorPicker(Toggle, slTgl, cpIdx, cpInfo)
             end
 
             if Idx then Toggles[Idx] = Toggle end
@@ -2395,6 +2421,7 @@ do
             local inc = (rounding <= 0) and 1 or (10 ^ (-rounding))
             local defV = math.clamp(tonumber(Info.Default) or minV, minV, maxV)
             local ready = false
+            local suppress = false
 
             local Slider = {
                 Value = defV,
@@ -2406,14 +2433,16 @@ do
                 Changed = nil,
             }
 
-            local before = sectionFrame and #sectionFrame:GetChildren() or 0
-            local lunaSld = lunaSec:CreateSlider({
+            local before = content and #content:GetChildren() or 0
+            local slSld = slGb:CreateSlider({
                 Name = Info.Text or Idx,
+                Tooltip = Info.Tooltip,
                 Range = { minV, maxV },
                 Increment = inc,
+                Suffix = Info.Suffix,
                 CurrentValue = defV,
                 Callback = function(v)
-                    if not ready or type(v) ~= "number" or v ~= v then return end
+                    if not ready or suppress or type(v) ~= "number" or v ~= v then return end
                     local real = math.clamp(v, minV, maxV)
                     if rounding <= 0 then
                         real = math.floor(real + 0.5)
@@ -2426,8 +2455,8 @@ do
                     Library:SafeCallback(Slider.Callback, real)
                     Library:SafeCallback(Slider.Changed, real)
                 end,
-            })
-            _captureLast(before)
+            }, Idx or _uid("sld"))
+            _captureNew(before)
             ready = true
 
             function Slider:SetValue(v)
@@ -2442,7 +2471,11 @@ do
                 end
                 if Slider.Value == n then return end
                 Slider.Value = n
-                pcall(function() lunaSld:UpdateValue(n) end)
+                if slSld and slSld.Set then
+                    suppress = true
+                    pcall(function() slSld:Set({ CurrentValue = n }) end)
+                    suppress = false
+                end
                 Library:SafeCallback(Slider.Callback, n)
                 Library:SafeCallback(Slider.Changed, n)
             end
@@ -2478,7 +2511,7 @@ do
                 Changed = nil,
             }
 
-            local function _buildLunaOpts(list)
+            local function _buildOpts(list)
                 local out = {}
                 if allowNull then out[#out + 1] = "None" end
                 for _, v in ipairs(list) do
@@ -2499,15 +2532,17 @@ do
                 return opts[1]
             end
 
-            local initOpts = _buildLunaOpts(values)
+            local initOpts = _buildOpts(values)
             local initCur = _safeCur(initOpts, selected)
             local ready = false
             local suppress = false
 
-            local before = sectionFrame and #sectionFrame:GetChildren() or 0
-            local lunaDrop = lunaSec:CreateDropdown({
+            local before = content and #content:GetChildren() or 0
+            local slLbl = slGb:CreateLabel({
                 Name = Info.Text or Idx,
-                Description = Info.Tooltip,
+                Tooltip = Info.Tooltip,
+            }, (Idx or _uid("dd")) .. "_lbl")
+            local slDrop = slLbl:AddDropdown({
                 Options = initOpts,
                 CurrentOption = { initCur },
                 MultipleOptions = false,
@@ -2521,17 +2556,19 @@ do
                     Library:SafeCallback(Dropdown.Changed, Dropdown.Value)
                     Library:UpdateDependencyBoxes()
                 end,
-            })
-            _captureLast(before)
+            }, Idx or _uid("dd"))
+            _captureNew(before)
             ready = true
 
             function Dropdown:SetValues(newList)
                 Dropdown.Values = (type(newList) == "table") and newList or {}
-                local opts = _buildLunaOpts(Dropdown.Values)
+                local opts = _buildOpts(Dropdown.Values)
                 local cur = _safeCur(opts, Dropdown.Value)
-                suppress = true
-                pcall(function() lunaDrop:Set({ Options = opts, CurrentOption = { cur } }) end)
-                suppress = false
+                if slDrop and slDrop.Set then
+                    suppress = true
+                    pcall(function() slDrop:Set({ Options = opts, CurrentOption = { cur } }) end)
+                    suppress = false
+                end
             end
 
             function Dropdown:SetValue(val)
@@ -2542,11 +2579,13 @@ do
                 else
                     Dropdown.Value = val
                 end
-                local opts = _buildLunaOpts(Dropdown.Values)
+                local opts = _buildOpts(Dropdown.Values)
                 local cur = _safeCur(opts, Dropdown.Value)
-                suppress = true
-                pcall(function() lunaDrop:Set({ Options = opts, CurrentOption = { cur } }) end)
-                suppress = false
+                if slDrop and slDrop.Set then
+                    suppress = true
+                    pcall(function() slDrop:Set({ Options = opts, CurrentOption = { cur } }) end)
+                    suppress = false
+                end
                 Library:SafeCallback(Dropdown.Callback, Dropdown.Value)
                 Library:SafeCallback(Dropdown.Changed, Dropdown.Value)
                 Library:UpdateDependencyBoxes()
@@ -2565,6 +2604,7 @@ do
             Info = Info or {}
             local defTxt = tostring(Info.Default or "")
             local ready = false
+            local suppress = false
             local Input = {
                 Value = defTxt,
                 Numeric = (Info.Numeric == true),
@@ -2582,30 +2622,35 @@ do
                 return txt
             end
 
-            local before = sectionFrame and #sectionFrame:GetChildren() or 0
-            local lunaIn = lunaSec:CreateInput({
+            local before = content and #content:GetChildren() or 0
+            local slIn = slGb:CreateInput({
                 Name = Info.Text or Idx,
-                Description = Info.Tooltip,
+                Tooltip = Info.Tooltip,
                 CurrentValue = defTxt,
                 PlaceholderText = Info.Placeholder or "",
                 RemoveTextAfterFocusLost = false,
+                RemoveTextOnFocus = false,
                 Numeric = Input.Numeric,
                 Enter = Input.Finished,
                 Callback = function(txt)
-                    if not ready then return end
+                    if not ready or suppress then return end
                     txt = _clean(txt)
                     Input.Value = txt
                     Library:SafeCallback(Input.Callback, txt)
                     Library:SafeCallback(Input.Changed, txt)
                 end,
-            })
-            _captureLast(before)
+            }, Idx or _uid("in"))
+            _captureNew(before)
             ready = true
 
             function Input:SetValue(v)
                 local s = _clean(v)
                 Input.Value = s
-                pcall(function() lunaIn:Set({ CurrentValue = s }) end)
+                if slIn and slIn.Set then
+                    suppress = true
+                    pcall(function() slIn:Set({ CurrentValue = s }) end)
+                    suppress = false
+                end
                 Library:SafeCallback(Input.Callback, s)
                 Library:SafeCallback(Input.Changed, s)
             end
@@ -2630,29 +2675,31 @@ do
                 fn = arg2 or function() end
                 tooltip = nil
             end
-            local before = sectionFrame and #sectionFrame:GetChildren() or 0
-            local lunaBtn = lunaSec:CreateButton({
+            local before = content and #content:GetChildren() or 0
+            local slBtn = slGb:CreateButton({
                 Name = text,
-                Description = tooltip,
+                Tooltip = tooltip,
+                Style = 2,
                 Callback = function()
                     Library:SafeCallback(fn)
                 end,
-            })
-            _captureLast(before)
+            }, _uid("btn"))
+            _captureNew(before)
             return {
                 SetText = function(_, t)
-                    pcall(function() lunaBtn:Set({ Name = tostring(t) }) end)
+                    if slBtn and slBtn.Set then
+                        pcall(function() slBtn:Set({ Name = tostring(t) }) end)
+                    end
                 end
             }
         end
 
         function Box:AddLabel(text)
-            local before = sectionFrame and #sectionFrame:GetChildren() or 0
-            local lunaLbl = lunaSec:CreateLabel({
-                Text = tostring(text or ""),
-                Style = 1,
-            })
-            local row = _captureLast(before)
+            local before = content and #content:GetChildren() or 0
+            local slLbl = slGb:CreateLabel({
+                Name = tostring(text or ""),
+            }, _uid("lbl"))
+            local row = _captureNew(before)
             local Label = {
                 Type = "Label",
                 Addons = {},
@@ -2660,10 +2707,12 @@ do
                 _title = tostring(text or ""),
             }
             function Label:SetText(newText)
-                pcall(function() lunaLbl:Set(tostring(newText or "")) end)
+                if slLbl and slLbl.Set then
+                    pcall(function() slLbl:Set({ Name = tostring(newText or "") }) end)
+                end
             end
             function Label:AddColorPicker(cpIdx, cpInfo)
-                return _attachColorPicker(Label, cpIdx, cpInfo)
+                return _attachColorPicker(Label, slLbl, cpIdx, cpInfo)
             end
             function Label:AddKeyPicker(kpIdx, kpInfo)
                 return _attachKeyPicker(Label, kpIdx, kpInfo)
@@ -2672,9 +2721,9 @@ do
         end
 
         function Box:AddDivider()
-            local before = sectionFrame and #sectionFrame:GetChildren() or 0
-            lunaSec:CreateDivider()
-            _captureLast(before)
+            local before = content and #content:GetChildren() or 0
+            slGb:CreateDivider()
+            _captureNew(before)
         end
 
         function Box:AddDependencyBox()
@@ -2683,7 +2732,7 @@ do
                 deps = {},
                 _visible = false,
             }
-            local DepBox = _makeContainerWrapper(lunaSec, sectionFrame, entry)
+            local DepBox = _makeContainerWrapper(slGb, entry)
             function DepBox:SetupDependencies(deps)
                 entry.deps = deps
                 _depBoxes[#_depBoxes + 1] = entry
@@ -2703,12 +2752,12 @@ do
                 pcall(function() c:Disconnect() end)
             end
         end
-        if getgenv()._KETY_LunaConns then
-            for _, c in ipairs(getgenv()._KETY_LunaConns) do
+        if getgenv()._KETY_StarlightConns then
+            for _, c in ipairs(getgenv()._KETY_StarlightConns) do
                 pcall(function() c:Disconnect() end)
             end
         end
-        pcall(function() Luna:Destroy() end)
+        pcall(function() Starlight:Destroy() end)
         if _kbFrame and _kbFrame.Parent then
             pcall(function() _kbFrame:Destroy() end)
         end
@@ -2716,54 +2765,44 @@ do
 
     function Library:CreateWindow(cfg)
         cfg = cfg or {}
-        local LunaWin = Luna:CreateWindow({
+        local SLWin = Starlight:CreateWindow({
             Name = cfg.Title or "KETY",
-            Subtitle = cfg.SubTitle or "Luna UI",
-            LogoID = "6031097225",
+            Subtitle = cfg.SubTitle or "Starlight UI",
             LoadingEnabled = false,
-            LoadingTitle = cfg.Title or "KETY",
-            LoadingSubtitle = cfg.SubTitle or "Luna UI",
-            ConfigSettings = {
-                RootFolder = nil,
+            BuildWarnings = false,
+            InterfaceAdvertisingPrompts = false,
+            NotifyOnCallbackError = false,
+            FileSettings = {
                 ConfigFolder = "KETY",
             },
-            KeySystem = false,
         })
-        LunaWin.Bind = cfg.ToggleKey or Enum.KeyCode.RightControl
+        local TabSec = SLWin:CreateTabSection("MODULES", true)
 
-        local Win = { _luna = LunaWin }
-        function Win:AddTab(name, iconName)
-            local lunaTab = LunaWin:CreateTab({
+        local Win = { _starlight = SLWin }
+        function Win:AddTab(name)
+            local slTab = TabSec:CreateTab({
                 Name = name,
-                ShowTitle = true,
-                Icon = iconName or "view_in_ar",
-                ImageSource = "Material",
-            })
-            if not Library.ScreenGui and lunaTab and lunaTab.Page then
-                Library.ScreenGui = lunaTab.Page:FindFirstAncestorOfClass("ScreenGui")
+                Columns = 2,
+            }, _uid("tab"))
+            if not Library.ScreenGui and slTab and slTab.Instances and slTab.Instances.Page then
+                Library.ScreenGui = slTab.Instances.Page:FindFirstAncestorOfClass("ScreenGui")
             end
 
-            local Tab = { _lunaTab = lunaTab }
-            local function _createSec(title)
-                local page = lunaTab.Page
-                local before = page and #page:GetChildren() or 0
-                local lunaSec = lunaTab:CreateSection(title)
-                local secFrame = nil
-                if page then
-                    local ch = page:GetChildren()
-                    if #ch > before then
-                        local secObj = ch[#ch]
-                        secFrame = secObj and secObj:FindFirstChild("Frame")
-                    end
-                end
-                return _makeContainerWrapper(lunaSec, secFrame, nil)
+            local Tab = { _starlightTab = slTab }
+            local function _createCol(col, title)
+                local slGb = slTab:CreateGroupbox({
+                    Name = title,
+                    Column = col,
+                    Style = 1,
+                }, _uid("gb"))
+                return _makeContainerWrapper(slGb, nil)
             end
 
             function Tab:AddLeftGroupbox(title)
-                return _createSec(title)
+                return _createCol(1, title)
             end
             function Tab:AddRightGroupbox(title)
-                return _createSec(title)
+                return _createCol(2, title)
             end
             return Tab
         end
@@ -2970,21 +3009,21 @@ end
 
 local Window = Library:CreateWindow({
     Title = "KETY",
-    SubTitle = "Luna UI",
+    SubTitle = "Starlight UI",
 })
 
 local Tabs = {
-    Combat  = Window:AddTab("Combat",  "gps_fixed"),
-    Visuals = Window:AddTab("Visuals", "visibility"),
-    World   = Window:AddTab("World",   "public"),
-    Rage    = Window:AddTab("Rage",    "whatshot"),
-    Misc    = Window:AddTab("Misc",    "bolt"),
-    Changer = Window:AddTab("Changer", "palette"),
-    Config  = Window:AddTab("Config",  "save"),
+    Combat  = Window:AddTab("Combat"),
+    Visuals = Window:AddTab("Visuals"),
+    World   = Window:AddTab("World"),
+    Rage    = Window:AddTab("Rage"),
+    Misc    = Window:AddTab("Misc"),
+    Changer = Window:AddTab("Changer"),
+    Config  = Window:AddTab("Config"),
 }
 
-if Tabs.Config and Tabs.Config._lunaTab and Tabs.Config._lunaTab.BuildThemeSection then
-    pcall(function() Tabs.Config._lunaTab:BuildThemeSection() end)
+if Tabs.Config and Tabs.Config._starlightTab and Tabs.Config._starlightTab.BuildThemeGroupbox then
+    pcall(function() Tabs.Config._starlightTab:BuildThemeGroupbox(1, 1) end)
 end
 
 -- ===== COMBAT TAB =====
@@ -11731,7 +11770,7 @@ local function getAutoExecCode()
     local defaultUrl = "https://api.jnkie.com/api/v1/luascripts/public/d5ea756428802c506bf03e43cbd7e64f054d50c8921bcbe55f0bfbe46b1802a9/download"
     local customUrl = (type(getgenv()._KETY_AutoExecUrl) == "string" and getgenv()._KETY_AutoExecUrl) or ""
     local url = (customUrl ~= "") and customUrl or defaultUrl
-    local body = 'local _g = getgenv()\nif _g._KETY_AEJobId == game.JobId then return end\n_g._KETY_AEJobId = game.JobId\n_g._KETY_AutoExecOn = true\nif not game:IsLoaded() then game.Loaded:Wait() end\npcall(function() if _g._KETY_Cleanup then _g._KETY_Cleanup() end end)\ntask.wait(1 + math.random() * 9)\n_g.SCRIPT_KEY = %q\n_g._KETY_AutoExecUrl = %q\nlocal src = nil\nif type(isfile) == "function" and type(readfile) == "function" then\n for _, p in ipairs({ "KETY/script.lua", "NewModpack_Luna.lua" }) do\n  if isfile(p) then\n   local okR, r = pcall(readfile, p)\n   if okR and type(r) == "string" and #r > 0 then src = r break end\n  end\n end\nend\nif not src then\n local okH, res = pcall(game.HttpGet, game, %q)\n if okH and type(res) == "string" and #res > 0 then src = res end\nend\nif src then\n local f = loadstring(src)\n if f then pcall(f) end\nend'
+    local body = 'local _g = getgenv()\nif _g._KETY_AEJobId == game.JobId then return end\n_g._KETY_AEJobId = game.JobId\n_g._KETY_AutoExecOn = true\nif not game:IsLoaded() then game.Loaded:Wait() end\npcall(function() if _g._KETY_Cleanup then _g._KETY_Cleanup() end end)\ntask.wait(1 + math.random() * 9)\n_g.SCRIPT_KEY = %q\n_g._KETY_AutoExecUrl = %q\nlocal src = nil\nif type(isfile) == "function" and type(readfile) == "function" then\n for _, p in ipairs({ "KETY/script.lua", "NewModpack_Starlight.lua" }) do\n  if isfile(p) then\n   local okR, r = pcall(readfile, p)\n   if okR and type(r) == "string" and #r > 0 then src = r break end\n  end\n end\nend\nif not src then\n local okH, res = pcall(game.HttpGet, game, %q)\n if okH and type(res) == "string" and #res > 0 then src = res end\nend\nif src then\n local f = loadstring(src)\n if f then pcall(f) end\nend'
     return string.format(body, key, customUrl, url)
 end
 
