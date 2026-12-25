@@ -1561,6 +1561,8 @@ do
                 return nil
             end
             src = src:gsub("game%.Players", 'game:GetService("Players")')
+            src = src:gsub("ColorPickerV%.Color%s*=%s*Color3ToHex%(ColorPickerSettings%.Color%)", "ColorPickerV.Color = ColorPickerSettings.Color")
+            src = src:gsub("newNotification%.Icon%.Image%s*=%s*GetIcon%(data%.Icon, data%.ImageSource%)", 'newNotification.Icon.Image = GetIcon(data.Icon, data.ImageSource) or ""')
             local fn = loadstring(src)
             if not fn then return nil end
             if type(setfenv) == "function" then
@@ -1663,14 +1665,14 @@ do
                 Luna:Notification({
                     Title = tostring(cfgOrText.Title or "KETY"),
                     Content = tostring(cfgOrText.Content or ""),
-                    Icon = cfgOrText.Icon or "notifications_active",
+                    Icon = cfgOrText.Icon or "view_in_ar",
                     ImageSource = "Material",
                 })
             else
                 Luna:Notification({
                     Title = "KETY",
                     Content = tostring(cfgOrText or ""),
-                    Icon = "notifications_active",
+                    Icon = "view_in_ar",
                     ImageSource = "Material",
                 })
             end
