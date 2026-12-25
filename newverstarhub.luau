@@ -437,6 +437,7 @@ local fovGui = Instance.new("ScreenGui")
 fovGui.Name = "AimLock_FOV_Gui"
 fovGui.ResetOnSpawn = false
 fovGui.IgnoreGuiInset = true
+fovGui.DisplayOrder = 999999
 pcall(function() fovGui.Parent = (gethui and gethui()) or CoreGui end)
 if not fovGui.Parent then fovGui.Parent = lp:WaitForChild("PlayerGui") end
 
@@ -664,6 +665,17 @@ local kbLayout = Instance.new("UIListLayout", kbList)
 kbLayout.SortOrder = Enum.SortOrder.LayoutOrder
 kbLayout.Padding = UDim.new(0, 2)
 
+local kbEmptyLbl = Instance.new("TextLabel", kbList)
+kbEmptyLbl.Size = UDim2.new(1, 0, 0, 18)
+kbEmptyLbl.BackgroundTransparency = 1
+kbEmptyLbl.Font = Enum.Font.Gotham
+kbEmptyLbl.TextSize = 11
+kbEmptyLbl.TextColor3 = Color3.fromRGB(145, 145, 160)
+kbEmptyLbl.TextXAlignment = Enum.TextXAlignment.Left
+kbEmptyLbl.Text = "None"
+kbEmptyLbl.Visible = true
+kbEmptyLbl.ZIndex = 41
+
 do
     local dragging, dragStart, startPos = false, nil, nil
     kbFrame.InputBegan:Connect(function(inp)
@@ -686,6 +698,21 @@ do
     end)
 end
 
+local function setButtonText(btnObj, txt)
+    pcall(function()
+        local inst = btnObj and btnObj.Instance
+        if inst then
+            local bd = inst:FindFirstChild("PART_Backdrop")
+            local hdr = bd and bd:FindFirstChild("Header")
+            local lbl = hdr and hdr:FindFirstChild("Header")
+            if lbl then
+                lbl.Text = txt
+                return
+            end
+        end
+    end)
+end
+
 local function updateKeybindMenu()
     if not _kbShowMenu then
         kbFrame.Visible = false
@@ -695,11 +722,12 @@ local function updateKeybindMenu()
     local maxW = 176
     for _, entry in ipairs(_bindEntries) do
         local on = entry.getState()
-        if on then
-            local hasKey = (entry.key ~= nil and entry.key ~= "" and entry.key ~= "None")
+        local hasKey = (entry.key ~= nil and entry.key ~= "" and entry.key ~= "None")
+        if on or hasKey then
             entry.hudLabel.Text = hasKey
                 and string.format("[%s] %s (%s)", tostring(entry.key), entry.label, tostring(entry.mode))
                 or string.format("%s (Always)", entry.label)
+            entry.hudLabel.TextColor3 = on and Color3.fromRGB(147, 255, 239) or Color3.fromRGB(160, 160, 175)
             entry.hudLabel.Visible = true
             count = count + 1
             maxW = math.max(maxW, #entry.hudLabel.Text * 7 + 24)
@@ -707,10 +735,10 @@ local function updateKeybindMenu()
             entry.hudLabel.Visible = false
         end
     end
-    kbFrame.Visible = (count > 0)
-    if count > 0 then
-        kbFrame.Size = UDim2.new(0, maxW, 0, 28 + count * 20)
-    end
+    kbEmptyLbl.Visible = (count == 0)
+    local rows = math.max(count, 1)
+    kbFrame.Visible = true
+    kbFrame.Size = UDim2.new(0, maxW, 0, 28 + rows * 20)
 end
 
 local function createBindFeature(box, prefix, labelText, getState, setState)
@@ -767,33 +795,32 @@ local function createBindFeature(box, prefix, labelText, getState, setState)
                 _pickingEntry = nil
                 entry.key = "None"
                 entry.held = false
-                if keyBtn and keyBtn.Set then keyBtn:Set({ Name = "Keybind: None" }) end
+                setButtonText(keyBtn, "Keybind: None")
                 updateKeybindMenu()
                 return
             end
             _pickingEntry = nil
-            if keyBtn and keyBtn.Set then keyBtn:Set({ Name = "Keybind: [...] (Press Key / Mouse)" }) end
-            task.delay(0.12, function()
+            setButtonText(keyBtn, "Keybind: [...] (Press Key / Mouse)")
+            task.delay(0.15, function()
                 _pickingEntry = entry
             end)
         end,
     }, prefix .. "_KeyBtn")
     entry.keyBtn = keyBtn
 
-    local modeLbl = box:CreateLabel({ Name = "Bind Mode" }, prefix .. "_ModeLbl")
-    modeLbl:AddDropdown({
-        Options = { "Toggle", "Hold" },
-        CurrentOption = { "Toggle" },
-        MultipleOptions = false,
-        Callback = function(opt)
-            entry.mode = (type(opt) == "table" and opt[1]) or opt or "Toggle"
+    box:CreateToggle({
+        Name = "Hold Mode",
+        CurrentValue = false,
+        Style = 2,
+        Callback = function(isHold)
+            entry.mode = isHold and "Hold" or "Toggle"
             entry.held = false
             if entry.mode == "Hold" and entry.key ~= "None" then
                 entry.applyState(false)
             end
             updateKeybindMenu()
         end,
-    }, prefix .. "_BindMode")
+    }, prefix .. "_HoldMode")
 
     _bindEntries[#_bindEntries + 1] = entry
     return entry
@@ -834,23 +861,29 @@ MainBox:CreateToggle({
     end,
 }, "AL_ShowKBMenu")
 
+local function isPointInObj(obj, pos)
+    if not obj or not obj.Visible then return false end
+    local ap, as = obj.AbsolutePosition, obj.AbsoluteSize
+    if as.X <= 0 or as.Y <= 0 then return false end
+    return pos.X >= ap.X and pos.X <= ap.X + as.X and pos.Y >= ap.Y and pos.Y <= ap.Y + as.Y
+end
+
 local function isMouseOverStarlightUI(pos)
-    local gui = Starlight and Starlight.Instance
-    if gui then
-        for _, ch in ipairs(gui:GetChildren()) do
-            if ch:IsA("GuiObject") and ch.Visible and ch.AbsoluteSize.X > 0 and ch.AbsoluteSize.Y > 0 and ch.BackgroundTransparency < 1 then
-                local ap, as = ch.AbsolutePosition, ch.AbsoluteSize
-                if pos.X >= ap.X and pos.X <= ap.X + as.X and pos.Y >= ap.Y and pos.Y <= ap.Y + as.Y then
-                    return true
-                end
-            end
-        end
-    end
-    if kbFrame.Visible then
-        local ap, as = kbFrame.AbsolutePosition, kbFrame.AbsoluteSize
-        if pos.X >= ap.X and pos.X <= ap.X + as.X and pos.Y >= ap.Y and pos.Y <= ap.Y + as.Y then
+    if Starlight and not Starlight.Minimized then
+        local mainWin = Starlight.Window and Starlight.Window.Instance
+        if mainWin and isPointInObj(mainWin, pos) then
             return true
         end
+    end
+    local gui = Starlight and Starlight.Instance
+    if gui then
+        local mt = gui:FindFirstChild("MobileToggle")
+        if mt and isPointInObj(mt, pos) then
+            return true
+        end
+    end
+    if kbFrame.Visible and isPointInObj(kbFrame, pos) then
+        return true
     end
     return false
 end
@@ -885,6 +918,10 @@ _conns[#_conns + 1] = UserInputService.InputBegan:Connect(function(inp)
         local u = inp.UserInputType
         local newKey = nil
         if u == Enum.UserInputType.MouseButton1 then
+            local btnInst = entry.keyBtn and entry.keyBtn.Instance
+            if btnInst and isPointInObj(btnInst, inp.Position) then
+                return
+            end
             newKey = "MB1"
         elseif u == Enum.UserInputType.MouseButton2 then
             newKey = "MB2"
@@ -902,7 +939,7 @@ _conns[#_conns + 1] = UserInputService.InputBegan:Connect(function(inp)
             _pickingEntry = nil
             entry.key = newKey
             entry.held = false
-            if entry.keyBtn and entry.keyBtn.Set then entry.keyBtn:Set({ Name = "Keybind: " .. newKey }) end
+            setButtonText(entry.keyBtn, "Keybind: " .. newKey)
             if entry.mode == "Hold" and newKey ~= "None" then
                 entry.applyState(false)
             end
@@ -942,6 +979,8 @@ _conns[#_conns + 1] = UserInputService.InputEnded:Connect(function(inp)
         end
     end
 end)
+
+updateKeybindMenu()
 
 MainBox:CreateDivider()
 
