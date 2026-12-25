@@ -1533,8 +1533,19 @@ do
                     if name == "UserInputService" then return _lunaUIS end
                     return _realGame:GetService(name)
                 end
+            elseif k == "RunService" then
+                return _lunaRS
+            elseif k == "UserInputService" then
+                return _lunaUIS
+            elseif k == "Players" then
+                return _realGame:GetService("Players")
             end
-            local v = _realGame[k]
+            local ok, v = pcall(function() return _realGame[k] end)
+            if not ok then
+                local okS, svc = pcall(_realGame.GetService, _realGame, k)
+                if okS and svc then return svc end
+                return nil
+            end
             if type(v) == "function" then
                 return function(_, ...) return v(_realGame, ...) end
             end
@@ -1549,6 +1560,7 @@ do
             if type(src) ~= "string" or #src < 10000 or not src:find("CreateWindow", 1, true) then
                 return nil
             end
+            src = src:gsub("game%.Players", 'game:GetService("Players")')
             local fn = loadstring(src)
             if not fn then return nil end
             if type(setfenv) == "function" then
