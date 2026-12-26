@@ -29,7 +29,11 @@ do
         return obj
     end
 
-    local src = game:HttpGet("https://raw.githubusercontent.com/Nebula-Softworks/Starlight-Interface-Suite/master/Source.lua")
+    local src = getgenv()._ALSL_StarlightSrc
+    if type(src) ~= "string" or #src < 1000 then
+        src = game:HttpGet("https://raw.githubusercontent.com/Nebula-Softworks/Starlight-Interface-Suite/master/Source.lua")
+        getgenv()._ALSL_StarlightSrc = src
+    end
     src = src:gsub("game%.Players", 'game:GetService("Players")')
     src = src:gsub("if not getgenv%(%)%.SecureMode then", "if false then")
     src = src:gsub("local notificationAcrylic = true", "local notificationAcrylic = false")
@@ -44,6 +48,18 @@ do
     src = src:gsub(
         "Parent%.Instance%.Header%.Size = UDim2%.fromOffset%(Parent%.Instance%.Header%.Size%.X%.Offset ([%+%-]) 26, 20%)",
         'if Parent and Parent.Instance and Parent.Instance:FindFirstChild("Header") then Parent.Instance.Header.Size = UDim2.fromOffset(Parent.Instance.Header.Size.X.Offset %1 26, 20) end'
+    )
+    src = src:gsub(
+        "bindTheme = function%(object: GuiObject, property, themeKey%).-themeEvent%.Event:Connect%(set%)[%s\r\n]*set%(%)[%s\r\n]*end,",
+        'bindTheme = function(object, property, themeKey) local v = GetNestedValue(Starlight.CurrentTheme, themeKey); if v ~= nil then if object.ClassName == "UIGradient" and typeof(v) == "Color3" then object[property] = ColorSequence.new(v) else object[property] = v end end end,'
+    )
+    src = src:gsub(
+        'NestedElement%.Instances%[1%]:GetPropertyChangedSignal%("AbsolutePosition"%):Connect%(close%)',
+        'NestedElement.Instances[1]:GetPropertyChangedSignal("AbsolutePosition"):Connect(function() if NestedElement and NestedElement.Instances and NestedElement.Instances[2] and NestedElement.Instances[2].Visible then close() end end)'
+    )
+    src = src:gsub(
+        "RunService%.RenderStepped:Connect%(function%(%)[%s\r\n]*if mainDragging then",
+        "RunService.RenderStepped:Connect(function() if not (mainDragging or sliderDragging or transDragging) then return end if mainDragging then"
     )
 
     local _noop = function() end
@@ -1520,6 +1536,7 @@ local FovBox         = CombatTab:CreateGroupbox({ Name = "FOV", Column = 2, Styl
 local SilentBox      = SilentTab:CreateGroupbox({ Name = "Silent Aim", Column = 1, Style = 1 }, "SA_Main")
 local EspBox         = VisualsTab:CreateGroupbox({ Name = "ESP", Column = 1, Style = 1 }, "VIS_ESP")
 local TeamEspBox     = VisualsTab:CreateGroupbox({ Name = "Team ESP", Column = 2, Style = 1 }, "VIS_TeamESP")
+local ResBox         = VisualsTab:CreateGroupbox({ Name = "Resolution", Column = 2, Style = 1 }, "VIS_Res")
 local SettingMenuBox = SettingTab:CreateGroupbox({ Name = "Menu", Column = 1, Style = 1 }, "SET_Menu")
 local CfgBox         = SettingTab:CreateGroupbox({ Name = "Configuration", Column = 2, Style = 1 }, "SET_Cfg")
 
@@ -1972,6 +1989,7 @@ mkSlider(SettingMenuBox, "Menu transparency", "CFG_KBTrans", 0, 1, 0.05, 0.12, f
 end)
 
 -- ========== CONFIGURATION (SETTING TAB) ==========
+local _runAutoLoad = nil
 do
     local CFG_ROOT = "AimLock_Starlight"
     local CFG_DIR = CFG_ROOT .. "/configs"
@@ -2179,12 +2197,12 @@ do
 
     autoLbl = CfgBox:CreateLabel({ Name = "Current Autoload: " .. getAutoloadName() }, "CFG_AutoLbl")
 
-    task.delay(0.15, function()
+    _runAutoLoad = function()
         local auto = getAutoloadName()
         if auto ~= "None" then
             loadConfig(auto)
         end
-    end)
+    end
 end
 
 local function isPointInObj(obj, pos)
@@ -2452,6 +2470,29 @@ mkToggle(TeamEspBox, "HP Bar", "TeamESP_HP", false, function(v) teamEspSettings.
 
 local TEspTracerTgl = mkToggle(TeamEspBox, "Tracer", "TeamESP_Tracer", false, function(v) teamEspSettings.Tracer = v end)
 mkColor(TEspTracerTgl, "TeamESP_Tracer_Color", teamEspSettings.TracerColor, function(v) teamEspSettings.TracerColor = v end)
+
+-- ========== RESOLUTION (VISUALS) ==========
+do
+    local resEnabled = false
+    local resRatio = 0.65
+    mkToggle(ResBox, "Enabled", "VIS_ResEnabled", false, function(v) resEnabled = v end)
+    mkSlider(ResBox, "Resolution", "VIS_ResRatio", 0.1, 1.5, 0.01, 0.65, function(v) resRatio = v end)
+    _conns[#_conns + 1] = RunService.RenderStepped:Connect(function()
+        if not resEnabled then return end
+        local cam = workspace.CurrentCamera
+        if not cam then return end
+        cam.CFrame = cam.CFrame * CFrame.new(
+            0, 0, 0,
+            1, 0, 0,
+            0, resRatio, 0,
+            0, 0, 1
+        )
+    end)
+end
+
+if _runAutoLoad then
+    task.delay(0.15, _runAutoLoad)
+end
 
 getgenv()._AimLockSL_Cleanup = function()
     if getgenv().SilentConfig then
