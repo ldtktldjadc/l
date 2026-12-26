@@ -29,38 +29,47 @@ do
         return obj
     end
 
-    local src = getgenv()._ALSL_StarlightSrc
+    local src = getgenv()._ALSL_StarlightPatchedSrc_v3
     if type(src) ~= "string" or #src < 1000 then
-        src = game:HttpGet("https://raw.githubusercontent.com/Nebula-Softworks/Starlight-Interface-Suite/master/Source.lua")
-        getgenv()._ALSL_StarlightSrc = src
+        local rawSrc = getgenv()._ALSL_StarlightSrc
+        if type(rawSrc) ~= "string" or #rawSrc < 1000 then
+            rawSrc = game:HttpGet("https://raw.githubusercontent.com/Nebula-Softworks/Starlight-Interface-Suite/master/Source.lua")
+            getgenv()._ALSL_StarlightSrc = rawSrc
+        end
+        src = rawSrc
+        src = src:gsub("game%.Players", 'game:GetService("Players")')
+        src = src:gsub("if not getgenv%(%)%.SecureMode then", "if false then")
+        src = src:gsub("local notificationAcrylic = true", "local notificationAcrylic = false")
+        src = src:gsub(
+            'local Acrylic = isStudio and require%(ReplicatedStorage%.AcrylicBundled%)[%s\r\n]*or loadstring%(game:HttpGet%("https://raw%." %.%. website %.%. "/AcrylicModule%.luau"%)%)%(%)[%s\r\n]*Acrylic%.Init%(%)',
+            'local Acrylic = { Init = function() end, AcrylicPaint = function() local f = Instance.new("Frame"); f.Name = "Acrylic"; f.Visible = false; f.BackgroundTransparency = 1; local function mk(n) local c = Instance.new("ImageLabel"); c.Name = n; c.Visible = false; c.BackgroundTransparency = 1; c.ImageTransparency = 1; c.Parent = f end; mk("shadow"); mk("tint"); mk("Noise"); return { Frame = f, Model = { Size = Vector3.new() }, AddParent = function() end } end }'
+        )
+        src = src:gsub(
+            "local function AddToolTip%(InfoStr, HoverInstance%)",
+            'local function AddToolTip(InfoStr, HoverInstance) if true then return { Set = function() end, Destroy = function() end } end'
+        )
+        src = src:gsub(
+            "Parent%.Instance%.Header%.Size = UDim2%.fromOffset%(Parent%.Instance%.Header%.Size%.X%.Offset ([%+%-]) 26, 20%)",
+            'if Parent and Parent.Instance and Parent.Instance:FindFirstChild("Header") then Parent.Instance.Header.Size = UDim2.fromOffset(Parent.Instance.Header.Size.X.Offset %1 26, 20) end'
+        )
+        src = src:gsub(
+            "bindTheme = function%(object: GuiObject, property, themeKey%).-themeEvent%.Event:Connect%(set%)[%s\r\n]*set%(%)[%s\r\n]*end,",
+            'bindTheme = function(object, property, themeKey) local v = GetNestedValue(Starlight.CurrentTheme, themeKey); if v ~= nil then if object.ClassName == "UIGradient" and typeof(v) == "Color3" then object[property] = ColorSequence.new(v) else object[property] = v end end end,'
+        )
+        src = src:gsub(
+            'NestedElement%.Instances%[1%]:GetPropertyChangedSignal%("AbsolutePosition"%):Connect%(close%)',
+            'NestedElement.Instances[1]:GetPropertyChangedSignal("AbsolutePosition"):Connect(function() if NestedElement and NestedElement.Instances and NestedElement.Instances[2] and NestedElement.Instances[2].Visible then close() end end)'
+        )
+        src = src:gsub(
+            "RunService%.RenderStepped:Connect%(function%(%)[%s\r\n]*if mainDragging then",
+            "RunService.RenderStepped:Connect(function() if not (mainDragging or sliderDragging or transDragging) then return end if mainDragging then"
+        )
+        src = src:gsub(
+            "local function Deactivate%(option%)",
+            "local function Deactivate(option) if option:GetAttribute('Active') == false then return end"
+        )
+        getgenv()._ALSL_StarlightPatchedSrc_v3 = src
     end
-    src = src:gsub("game%.Players", 'game:GetService("Players")')
-    src = src:gsub("if not getgenv%(%)%.SecureMode then", "if false then")
-    src = src:gsub("local notificationAcrylic = true", "local notificationAcrylic = false")
-    src = src:gsub(
-        'local Acrylic = isStudio and require%(ReplicatedStorage%.AcrylicBundled%)[%s\r\n]*or loadstring%(game:HttpGet%("https://raw%." %.%. website %.%. "/AcrylicModule%.luau"%)%)%(%)[%s\r\n]*Acrylic%.Init%(%)',
-        'local Acrylic = { Init = function() end, AcrylicPaint = function() local f = Instance.new("Frame"); f.Name = "Acrylic"; f.Visible = false; f.BackgroundTransparency = 1; local function mk(n) local c = Instance.new("ImageLabel"); c.Name = n; c.Visible = false; c.BackgroundTransparency = 1; c.ImageTransparency = 1; c.Parent = f end; mk("shadow"); mk("tint"); mk("Noise"); return { Frame = f, Model = { Size = Vector3.new() }, AddParent = function() end } end }'
-    )
-    src = src:gsub(
-        "local function AddToolTip%(InfoStr, HoverInstance%)",
-        'local function AddToolTip(InfoStr, HoverInstance) if true then return { Set = function() end, Destroy = function() end } end'
-    )
-    src = src:gsub(
-        "Parent%.Instance%.Header%.Size = UDim2%.fromOffset%(Parent%.Instance%.Header%.Size%.X%.Offset ([%+%-]) 26, 20%)",
-        'if Parent and Parent.Instance and Parent.Instance:FindFirstChild("Header") then Parent.Instance.Header.Size = UDim2.fromOffset(Parent.Instance.Header.Size.X.Offset %1 26, 20) end'
-    )
-    src = src:gsub(
-        "bindTheme = function%(object: GuiObject, property, themeKey%).-themeEvent%.Event:Connect%(set%)[%s\r\n]*set%(%)[%s\r\n]*end,",
-        'bindTheme = function(object, property, themeKey) local v = GetNestedValue(Starlight.CurrentTheme, themeKey); if v ~= nil then if object.ClassName == "UIGradient" and typeof(v) == "Color3" then object[property] = ColorSequence.new(v) else object[property] = v end end end,'
-    )
-    src = src:gsub(
-        'NestedElement%.Instances%[1%]:GetPropertyChangedSignal%("AbsolutePosition"%):Connect%(close%)',
-        'NestedElement.Instances[1]:GetPropertyChangedSignal("AbsolutePosition"):Connect(function() if NestedElement and NestedElement.Instances and NestedElement.Instances[2] and NestedElement.Instances[2].Visible then close() end end)'
-    )
-    src = src:gsub(
-        "RunService%.RenderStepped:Connect%(function%(%)[%s\r\n]*if mainDragging then",
-        "RunService.RenderStepped:Connect(function() if not (mainDragging or sliderDragging or transDragging) then return end if mainDragging then"
-    )
 
     local _noop = function() end
     local fn, err = loadstring(src)
@@ -1529,12 +1538,13 @@ local Window = Starlight:CreateWindow({
     NotifyOnCallbackError = false,
 })
 
-local TabSection = Window:CreateTabSection("COMBAT", true)
-local CombatTab  = TabSection:CreateTab({ Name = "AimLock", Columns = 2 }, "AimLockTab")
-local SilentTab  = TabSection:CreateTab({ Name = "Silent Aim", Columns = 1 }, "SilentAimTab")
-local VisualsTab = TabSection:CreateTab({ Name = "Visuals", Columns = 2 }, "VisualsTab")
-local MiscTab    = TabSection:CreateTab({ Name = "Misc", Columns = 2 }, "MiscTab")
-local SettingTab = TabSection:CreateTab({ Name = "Setting", Columns = 2 }, "SettingTab")
+local TabSection  = Window:CreateTabSection("COMBAT", true)
+local CombatTab   = TabSection:CreateTab({ Name = "AimLock", Columns = 2 }, "AimLockTab")
+local SilentTab   = TabSection:CreateTab({ Name = "Silent Aim", Columns = 1 }, "SilentAimTab")
+local VisualsTab  = TabSection:CreateTab({ Name = "Visuals", Columns = 2 }, "VisualsTab")
+local MovementTab = TabSection:CreateTab({ Name = "Movement", Columns = 2 }, "MovementTab")
+local MiscTab     = TabSection:CreateTab({ Name = "Misc", Columns = 2 }, "MiscTab")
+local SettingTab  = TabSection:CreateTab({ Name = "Setting", Columns = 2 }, "SettingTab")
 
 local MainBox        = CombatTab:CreateGroupbox({ Name = "AimLock", Column = 1, Style = 1 }, "AL_Main")
 local FovBox         = CombatTab:CreateGroupbox({ Name = "FOV", Column = 2, Style = 1 }, "AL_Fov")
@@ -1542,6 +1552,8 @@ local SilentBox      = SilentTab:CreateGroupbox({ Name = "Silent Aim", Column = 
 local EspBox         = VisualsTab:CreateGroupbox({ Name = "ESP", Column = 1, Style = 1 }, "VIS_ESP")
 local TeamEspBox     = VisualsTab:CreateGroupbox({ Name = "Team ESP", Column = 2, Style = 1 }, "VIS_TeamESP")
 local ResBox         = VisualsTab:CreateGroupbox({ Name = "Resolution", Column = 2, Style = 1 }, "VIS_Res")
+local FlyBox         = MovementTab:CreateGroupbox({ Name = "Fly", Column = 1, Style = 1 }, "MOV_Fly")
+local NoclipBox      = MovementTab:CreateGroupbox({ Name = "Noclip", Column = 2, Style = 1 }, "MOV_Noclip")
 local GunModsBox     = MiscTab:CreateGroupbox({ Name = "Gun Mods", Column = 1, Style = 1 }, "MISC_GunMods")
 local AutoWeponBox   = MiscTab:CreateGroupbox({ Name = "AutoWepon", Column = 2, Style = 1 }, "MISC_AutoWepon")
 local SettingMenuBox = SettingTab:CreateGroupbox({ Name = "Menu", Column = 1, Style = 1 }, "SET_Menu")
@@ -2715,7 +2727,7 @@ do
     end)
     mkToggle(GunModsBox, "Instant Scope", "GunMods_InstantScope", false, function(v) getgenv().RageSettings.InstantScope = v end)
 
-    local cameraControllerCache = nil
+    local cameraControllerCache = CameraController
     _conns[#_conns + 1] = RunService.RenderStepped:Connect(function()
         if getgenv().RageSettings and getgenv().RageSettings.Enabled and getgenv().RageSettings.InstantScope then
             if not cameraControllerCache then
@@ -2746,20 +2758,20 @@ do
     local WeaponLists = {}
 
     local AutoLoadout_ItemLibrary = nil
-    local AutoLoadout_FighterController = nil
+    local AutoLoadout_FighterController = FighterController
     local AutoLoadout_DuelController = nil
 
     pcall(function()
-        local Modules = ReplicatedStorage:FindFirstChild("Modules") or ReplicatedStorage:WaitForChild("Modules", 3)
+        local Modules = ReplicatedStorage:FindFirstChild("Modules")
         if Modules and Modules:FindFirstChild("ItemLibrary") then
             AutoLoadout_ItemLibrary = require(Modules.ItemLibrary)
         end
     end)
     pcall(function()
-        local ps = lp:FindFirstChild("PlayerScripts") or lp:WaitForChild("PlayerScripts", 3)
-        local Controllers = ps and (ps:FindFirstChild("Controllers") or ps:WaitForChild("Controllers", 3))
+        local ps = lp:FindFirstChild("PlayerScripts")
+        local Controllers = ps and ps:FindFirstChild("Controllers")
         if Controllers then
-            if Controllers:FindFirstChild("FighterController") then
+            if not AutoLoadout_FighterController and Controllers:FindFirstChild("FighterController") then
                 AutoLoadout_FighterController = require(Controllers.FighterController)
             end
             if Controllers:FindFirstChild("DuelController") then
@@ -2867,31 +2879,38 @@ do
 
     local dropObjs = { PriDropObj, SecDropObj, MelDropObj, UtiDropObj }
     local dropIds  = { "PriDrop", "SecDrop", "MelDrop", "UtiDrop" }
+    local _lastWeaponListKey = {
+        table.concat(list1, "\0"),
+        table.concat(list2, "\0"),
+        table.concat(list3, "\0"),
+        table.concat(list4, "\0"),
+    }
 
-    local function updateWeaponLabels()
+    local function updateWeaponLabels(force)
         _fixId()
         for i = 1, 4 do
             local drop = dropObjs[i]
             local list = WeaponLists[i]
             if drop and list and #list > 0 then
-                local cfgItem = _cfgItems[dropIds[i]]
-                local current = cfgItem and cfgItem.get() or ChosenWeapons[i]
-                local targetVal = nil
-                if current and current ~= "None" and table.find(list, current) then
-                    targetVal = current
-                elseif ChosenWeapons[i] and ChosenWeapons[i] ~= "None" and table.find(list, ChosenWeapons[i]) then
-                    targetVal = ChosenWeapons[i]
-                else
-                    targetVal = list[1]
-                end
-                pcall(function()
-                    if drop.Set then
-                        drop:Set({ Options = list, CurrentOption = { targetVal } })
+                local key = table.concat(list, "\0")
+                if force or _lastWeaponListKey[i] ~= key then
+                    _lastWeaponListKey[i] = key
+                    local cfgItem = _cfgItems[dropIds[i]]
+                    local current = cfgItem and cfgItem.get() or ChosenWeapons[i]
+                    local targetVal = nil
+                    if current and current ~= "None" and table.find(list, current) then
+                        targetVal = current
+                    elseif ChosenWeapons[i] and ChosenWeapons[i] ~= "None" and table.find(list, ChosenWeapons[i]) then
+                        targetVal = ChosenWeapons[i]
+                    else
+                        targetVal = list[1]
                     end
-                end)
-                if targetVal then
                     ChosenWeapons[i] = targetVal
-                    if cfgItem then cfgItem.set(targetVal) end
+                    pcall(function()
+                        if drop.Set then
+                            drop:Set({ Options = list, CurrentOption = { targetVal } })
+                        end
+                    end)
                 end
             end
         end
@@ -2901,7 +2920,7 @@ do
         Name = "Refresh Weapons Data",
         Callback = function()
             refreshWeapons()
-            updateWeaponLabels()
+            updateWeaponLabels(true)
         end,
     }, "AW_RefreshBtn")
 
@@ -3021,6 +3040,177 @@ do
     end)
 end
 
+-- ========== FLY & NOCLIP (MOVEMENT) ==========
+local _movCleanup = nil
+do
+    local flyEnabled = false
+    local flySpeed = 70
+    local bodyVelocity = nil
+    local bodyGyro = nil
+    local flyThread = nil
+    local flyAnchorConn = nil
+    local noclipEnabled = false
+    local noclipConnection = nil
+
+    local function cleanupFly()
+        if flyAnchorConn then pcall(function() flyAnchorConn:Disconnect() end) flyAnchorConn = nil end
+        if flyThread then pcall(task.cancel, flyThread) flyThread = nil end
+        if bodyVelocity then pcall(function() bodyVelocity:Destroy() end) bodyVelocity = nil end
+        if bodyGyro then pcall(function() bodyGyro:Destroy() end) bodyGyro = nil end
+    end
+
+    local function startFly()
+        local char = lp.Character
+        if not char then return end
+        local root = char:FindFirstChild("HumanoidRootPart")
+        local hum = char:FindFirstChildOfClass("Humanoid")
+        if not root or not hum then return end
+
+        cleanupFly()
+
+        bodyVelocity = Instance.new("BodyVelocity", root)
+        bodyVelocity.MaxForce = Vector3.new(math.huge, math.huge, math.huge)
+        bodyVelocity.P = 1e9
+        bodyVelocity.Velocity = Vector3.new(0, 0, 0)
+        if root.Anchored then root.Anchored = false end
+        flyAnchorConn = root:GetPropertyChangedSignal("Anchored"):Connect(function()
+            if flyEnabled and root and root.Parent and root.Anchored then
+                root.Anchored = false
+            end
+        end)
+
+        bodyGyro = Instance.new("BodyGyro", root)
+        bodyGyro.MaxTorque = Vector3.new(1e6, 1e6, 1e6)
+        bodyGyro.P = 10000
+
+        hum:ChangeState(Enum.HumanoidStateType.Swimming)
+
+        flyEnabled = true
+
+        flyThread = task.spawn(function()
+            while flyEnabled and char and char.Parent and root and root.Parent do
+                if root.Anchored then root.Anchored = false end
+                local humCurrent = char:FindFirstChildOfClass("Humanoid")
+                if humCurrent then
+                    local moveDir = humCurrent.MoveDirection
+                    local upVec = (UserInputService:IsKeyDown(Enum.KeyCode.Space) and not UserInputService:GetFocusedTextBox()) and Vector3.new(0, 1, 0) or Vector3.zero
+                    local velDir = moveDir + upVec
+                    local targetVel = (velDir.Magnitude > 0) and (velDir.Unit * flySpeed) or Vector3.zero
+                    if bodyVelocity then
+                        bodyVelocity.Velocity = targetVel
+                    end
+                    root.AssemblyLinearVelocity = targetVel
+                    if bodyGyro and workspace.CurrentCamera then
+                        bodyGyro.CFrame = workspace.CurrentCamera.CFrame
+                    end
+                    if humCurrent:GetState() ~= Enum.HumanoidStateType.Swimming then
+                        humCurrent:ChangeState(Enum.HumanoidStateType.Swimming)
+                    end
+                end
+                task.wait()
+            end
+            cleanupFly()
+        end)
+    end
+
+    local function stopFly()
+        flyEnabled = false
+        cleanupFly()
+        local char = lp.Character
+        if char then
+            local hum = char:FindFirstChildOfClass("Humanoid")
+            if hum and hum:GetState() == Enum.HumanoidStateType.Swimming then
+                hum:ChangeState(Enum.HumanoidStateType.GettingUp)
+            end
+        end
+    end
+
+    local function startNoclip()
+        if noclipConnection then noclipConnection:Disconnect() end
+        noclipEnabled = true
+        local noclipParts, noclipLast, noclipChar = {}, 0, nil
+        noclipConnection = RunService.Stepped:Connect(function()
+            local ch = lp.Character
+            if noclipEnabled and ch then
+                local now = tick()
+                if ch ~= noclipChar or now - noclipLast > 0.5 then
+                    noclipChar, noclipLast = ch, now
+                    noclipParts = {}
+                    for _, part in ipairs(ch:GetDescendants()) do
+                        if part:IsA("BasePart") then noclipParts[#noclipParts + 1] = part end
+                    end
+                end
+                for i = 1, #noclipParts do
+                    local p = noclipParts[i]
+                    if p.CanCollide then p.CanCollide = false end
+                end
+            end
+        end)
+    end
+
+    local function stopNoclip()
+        noclipEnabled = false
+        if noclipConnection then
+            noclipConnection:Disconnect()
+            noclipConnection = nil
+        end
+        if lp.Character then
+            for _, part in pairs(lp.Character:GetDescendants()) do
+                if part:IsA("BasePart") then part.CanCollide = true end
+            end
+        end
+    end
+
+    _movCleanup = function()
+        stopFly()
+        stopNoclip()
+    end
+
+    createBindFeature(
+        FlyBox,
+        "FLY",
+        "Fly",
+        function() return flyEnabled end,
+        function(v)
+            if v then startFly() else stopFly() end
+        end
+    )
+    FlyBox:CreateDivider()
+    mkSlider(FlyBox, "Fly Speed", "FlySpeedSlider", 1, 50000, 1, 70, function(value)
+        flySpeed = value
+        if flyEnabled and bodyVelocity then
+            local char = lp.Character
+            if char then
+                local hum = char:FindFirstChildOfClass("Humanoid")
+                if hum and hum.MoveDirection.Magnitude > 0 then
+                    bodyVelocity.Velocity = hum.MoveDirection * value
+                end
+            end
+        end
+    end)
+
+    createBindFeature(
+        NoclipBox,
+        "NC",
+        "Noclip",
+        function() return noclipEnabled end,
+        function(v)
+            if v then startNoclip() else stopNoclip() end
+        end
+    )
+
+    _conns[#_conns + 1] = lp.CharacterAdded:Connect(function()
+        if flyEnabled then
+            task.wait(0.5)
+            if flyEnabled then startFly() end
+        end
+        if noclipEnabled then
+            task.wait(0.5)
+            if noclipEnabled then startNoclip() end
+        end
+    end)
+end
+
 if _runAutoLoad then
     task.delay(0.15, _runAutoLoad)
 end
@@ -3037,6 +3227,9 @@ getgenv()._AimLockSL_Cleanup = function()
     end
     if _awDisable then
         _awDisable()
+    end
+    if _movCleanup then
+        _movCleanup()
     end
     espSettings.MasterEnabled = false
     teamEspSettings.Enabled = false
