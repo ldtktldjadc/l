@@ -515,7 +515,9 @@ end
 
 getgenv()._KETY_OnEmit = function(self)
     local espCfg = getgenv().espSettings
-    if not (espCfg and espCfg.MasterEnabled and espCfg.Katana) then return end
+    local rageCfg = getgenv().RageSettings
+    local wantKatana = (espCfg and espCfg.MasterEnabled and espCfg.Katana) or (rageCfg and rageCfg.Enabled and rageCfg.AntiKatana)
+    if not wantKatana then return end
     if typeof(self) == "Instance" and self.Name == "bigstar" then
         local p = getPlayerFromObj(self)
         if p then
@@ -531,7 +533,9 @@ end
 
 getgenv()._KETY_OnClear = function(self)
     local espCfg = getgenv().espSettings
-    if not (espCfg and espCfg.MasterEnabled and espCfg.Katana) then return end
+    local rageCfg = getgenv().RageSettings
+    local wantKatana = (espCfg and espCfg.MasterEnabled and espCfg.Katana) or (rageCfg and rageCfg.Enabled and rageCfg.AntiKatana)
+    if not wantKatana then return end
     if typeof(self) == "Instance" and self.Name == "bigstar" then
         local p = getPlayerFromObj(self)
         if p then DeflectingPlayers[p] = 0 end
@@ -1529,6 +1533,7 @@ local TabSection = Window:CreateTabSection("COMBAT", true)
 local CombatTab  = TabSection:CreateTab({ Name = "AimLock", Columns = 2 }, "AimLockTab")
 local SilentTab  = TabSection:CreateTab({ Name = "Silent Aim", Columns = 1 }, "SilentAimTab")
 local VisualsTab = TabSection:CreateTab({ Name = "Visuals", Columns = 2 }, "VisualsTab")
+local MiscTab    = TabSection:CreateTab({ Name = "Misc", Columns = 2 }, "MiscTab")
 local SettingTab = TabSection:CreateTab({ Name = "Setting", Columns = 2 }, "SettingTab")
 
 local MainBox        = CombatTab:CreateGroupbox({ Name = "AimLock", Column = 1, Style = 1 }, "AL_Main")
@@ -1537,6 +1542,8 @@ local SilentBox      = SilentTab:CreateGroupbox({ Name = "Silent Aim", Column = 
 local EspBox         = VisualsTab:CreateGroupbox({ Name = "ESP", Column = 1, Style = 1 }, "VIS_ESP")
 local TeamEspBox     = VisualsTab:CreateGroupbox({ Name = "Team ESP", Column = 2, Style = 1 }, "VIS_TeamESP")
 local ResBox         = VisualsTab:CreateGroupbox({ Name = "Resolution", Column = 2, Style = 1 }, "VIS_Res")
+local GunModsBox     = MiscTab:CreateGroupbox({ Name = "Gun Mods", Column = 1, Style = 1 }, "MISC_GunMods")
+local AutoWeponBox   = MiscTab:CreateGroupbox({ Name = "AutoWepon", Column = 2, Style = 1 }, "MISC_AutoWepon")
 local SettingMenuBox = SettingTab:CreateGroupbox({ Name = "Menu", Column = 1, Style = 1 }, "SET_Menu")
 local CfgBox         = SettingTab:CreateGroupbox({ Name = "Configuration", Column = 2, Style = 1 }, "SET_Cfg")
 
@@ -2490,6 +2497,530 @@ do
     end)
 end
 
+-- ========== GUN MODS & AUTO WEPON (MISC) ==========
+local _gmRestoreWeaponStats = nil
+local _awDisable = nil
+do
+    getgenv().RageSettings = {
+        Enabled = false,
+        NoRecoil = false,
+        NoSpread = false,
+        RapidFire = false,
+        AntiKatana = false,
+        AntiKatanaDelay = 0.0,
+        InstantScope = false,
+        EquipFaster = false,
+    }
+
+    local originalEquipCooldowns = {}
+    local function UpdateWeaponMods()
+        pcall(function()
+            local itemModule = ReplicatedStorage:FindFirstChild("Modules") and ReplicatedStorage.Modules:FindFirstChild("ItemLibrary")
+            if not itemModule then return end
+            local itemLib = require(itemModule)
+            if not (itemLib and itemLib.Items) then return end
+
+            local isEnabled = getgenv().RageSettings and getgenv().RageSettings.Enabled and getgenv().RageSettings.EquipFaster
+            for name, item in pairs(itemLib.Items) do
+                if type(item) == "table" and item.EquipCooldown ~= nil then
+                    if not originalEquipCooldowns[name] then
+                        originalEquipCooldowns[name] = item.EquipCooldown
+                    end
+                    local orig = originalEquipCooldowns[name]
+                    if isEnabled then
+                        item.EquipCooldown = 0.01
+                    else
+                        item.EquipCooldown = orig
+                    end
+                end
+            end
+        end)
+    end
+
+    local function RestoreWeaponStats()
+        pcall(function()
+            local itemModule = ReplicatedStorage:FindFirstChild("Modules") and ReplicatedStorage.Modules:FindFirstChild("ItemLibrary")
+            if not itemModule then return end
+            local itemLib = require(itemModule)
+            if not (itemLib and itemLib.Items) then return end
+
+            for name, orig in pairs(originalEquipCooldowns) do
+                local item = itemLib.Items[name]
+                if type(item) == "table" then
+                    item.EquipCooldown = orig
+                end
+            end
+        end)
+    end
+    _gmRestoreWeaponStats = RestoreWeaponStats
+
+    task.spawn(function()
+        local OriginalStats = {}
+        local PlayerScripts = lp and lp:WaitForChild("PlayerScripts", 10)
+        if not PlayerScripts then return end
+
+        local okCI, clientItemModule = pcall(function()
+            local mods = PlayerScripts:WaitForChild("Modules", 5)
+            local crc = mods and mods:WaitForChild("ClientReplicatedClasses", 5)
+            local cf = crc and crc:WaitForChild("ClientFighter", 5)
+            local ci = cf and cf:WaitForChild("ClientItem", 5)
+            return ci and require(ci)
+        end)
+        if not okCI then return end
+
+        if type(clientItemModule) == "table" then
+            local originalEquip = clientItemModule.Equip
+            if type(originalEquip) == "function" and not clientItemModule._isEquipHooked then
+                clientItemModule._isEquipHooked = true
+                clientItemModule.Equip = function(self, ...)
+                    if not self._isNoSpreadHooked then
+                        self._isNoSpreadHooked = true
+                        local originalIsFullyAiming = self.IsFullyAiming
+                        if type(originalIsFullyAiming) == "function" then
+                            self.IsFullyAiming = function(weaponSelf, ...)
+                                if getgenv().RageSettings.Enabled and getgenv().RageSettings.NoSpread then return true end
+                                return originalIsFullyAiming(weaponSelf, ...)
+                            end
+                        else
+                            self.IsFullyAiming = function() return getgenv().RageSettings.Enabled and getgenv().RageSettings.NoSpread end
+                        end
+                    end
+
+                    local origSS = self.StartShooting
+                    if type(origSS) == "function" and not self._isAntiKatanaSSHooked then
+                        self._isAntiKatanaSSHooked = true
+                        self.StartShooting = function(gunSelf, ...)
+                            if getgenv().RageSettings.Enabled and getgenv().RageSettings.AntiKatana then
+                                local now = tick()
+                                local cam = workspace.CurrentCamera
+                                local delay = getgenv().RageSettings.AntiKatanaDelay or 0
+                                for p, endTime in pairs(DeflectingPlayers) do
+                                    local startTime = (getgenv().DeflectingStartTimes and getgenv().DeflectingStartTimes[p]) or (endTime - 1)
+                                    if now < endTime and now >= (startTime + delay) and p ~= lp and p.Character and p.Character:FindFirstChild("HumanoidRootPart") then
+                                        local _, onScreen = cam:WorldToScreenPoint(p.Character.HumanoidRootPart.Position)
+                                        if onScreen then return false end
+                                    end
+                                end
+                            end
+                            return origSS(gunSelf, ...)
+                        end
+                    end
+
+                    if self.Shot and not self._isAntiKatanaShotHooked then
+                        self._isAntiKatanaShotHooked = true
+                        local origShotFire = self.Shot.Fire
+                        self.Shot.Fire = function(sig, ...)
+                            if getgenv().RageSettings.Enabled and getgenv().RageSettings.AntiKatana then
+                                local now = tick()
+                                local cam = workspace.CurrentCamera
+                                local delay = getgenv().RageSettings.AntiKatanaDelay or 0
+                                for p, endTime in pairs(DeflectingPlayers) do
+                                    local startTime = (getgenv().DeflectingStartTimes and getgenv().DeflectingStartTimes[p]) or (endTime - 1)
+                                    if now < endTime and now >= (startTime + delay) and p ~= lp and p.Character and p.Character:FindFirstChild("HumanoidRootPart") then
+                                        local _, onScreen = cam:WorldToViewportPoint(p.Character.HumanoidRootPart.Position)
+                                        if onScreen then return end
+                                    end
+                                end
+                            end
+                            return origShotFire(sig, ...)
+                        end
+                    end
+
+                    return originalEquip(self, ...)
+                end
+            end
+        end
+
+        if type(clientItemModule.Input) == "function" then
+            if not clientItemModule._origInput then
+                clientItemModule._origInput = clientItemModule.Input
+            end
+            local inputFunc = clientItemModule._origInput
+            clientItemModule._isInputHooked = true
+            clientItemModule.Input = function(self, ...)
+                local rs = getgenv().RageSettings
+                if not (rs and rs.Enabled) then
+                    return inputFunc(self, ...)
+                end
+                if type(self) == "table" then
+                    local info = rawget(self, "Info") or self.Info
+                    if info then
+                        local gunName = rawget(self, "Name") or self.Name or tostring(self)
+                        local orig = OriginalStats[gunName]
+                        if not orig then
+                            orig = {
+                                ShootRecoil = info.ShootRecoil,
+                                ShootSpread = info.ShootSpread,
+                                ShootCooldown = info.ShootCooldown,
+                                QuickShotCooldown = info.QuickShotCooldown,
+                                ShootBurstCooldown = info.ShootBurstCooldown,
+                                AttackCooldown = info.AttackCooldown,
+                                SwingCooldown = info.SwingCooldown,
+                                MeleeCooldown = info.MeleeCooldown,
+                                Cooldown = info.Cooldown,
+                                RecoveryTime = info.RecoveryTime,
+                                ResetTime = info.ResetTime,
+                            }
+                            OriginalStats[gunName] = orig
+                        end
+                        if not rawget(self, "_isStatsHooked") then
+                            rawset(self, "_isStatsHooked", true)
+                            if setreadonly then pcall(setreadonly, info, false) end
+                        end
+
+                        local rec = rs.NoRecoil and 0 or orig.ShootRecoil
+                        if orig.ShootRecoil ~= nil and info.ShootRecoil ~= rec then info.ShootRecoil = rec end
+                        local spr = rs.NoSpread and 0 or orig.ShootSpread
+                        if orig.ShootSpread ~= nil and info.ShootSpread ~= spr then info.ShootSpread = spr end
+
+                        local rapid = rs.RapidFire and 0.001 or nil
+                        local v
+                        v = rapid or orig.ShootCooldown; if orig.ShootCooldown ~= nil and info.ShootCooldown ~= v then info.ShootCooldown = v end
+                        v = rapid or orig.QuickShotCooldown; if orig.QuickShotCooldown ~= nil and info.QuickShotCooldown ~= v then info.QuickShotCooldown = v end
+                        v = rapid or orig.ShootBurstCooldown; if orig.ShootBurstCooldown ~= nil and info.ShootBurstCooldown ~= v then info.ShootBurstCooldown = v end
+                        v = rapid or orig.AttackCooldown; if orig.AttackCooldown ~= nil and info.AttackCooldown ~= v then info.AttackCooldown = v end
+                        v = rapid or orig.SwingCooldown; if orig.SwingCooldown ~= nil and info.SwingCooldown ~= v then info.SwingCooldown = v end
+                        v = rapid or orig.MeleeCooldown; if orig.MeleeCooldown ~= nil and info.MeleeCooldown ~= v then info.MeleeCooldown = v end
+                        v = rapid or orig.Cooldown; if orig.Cooldown ~= nil and info.Cooldown ~= v then info.Cooldown = v end
+                        v = rapid or orig.RecoveryTime; if orig.RecoveryTime ~= nil and info.RecoveryTime ~= v then info.RecoveryTime = v end
+                        v = rapid or orig.ResetTime; if orig.ResetTime ~= nil and info.ResetTime ~= v then info.ResetTime = v end
+                    end
+                end
+                return inputFunc(self, ...)
+            end
+        end
+    end)
+
+    createBindFeature(
+        GunModsBox,
+        "GM",
+        "Gun Mods",
+        function() return getgenv().RageSettings.Enabled end,
+        function(v)
+            getgenv().RageSettings.Enabled = v
+            UpdateWeaponMods()
+        end
+    )
+    GunModsBox:CreateDivider()
+    mkToggle(GunModsBox, "No Spread", "GunMods_NoSpread", false, function(v) getgenv().RageSettings.NoSpread = v end)
+    mkToggle(GunModsBox, "No Recoil", "GunMods_NoRecoil", false, function(v) getgenv().RageSettings.NoRecoil = v end)
+    mkToggle(GunModsBox, "Rapid Fire", "GunMods_RapidFire", false, function(v) getgenv().RageSettings.RapidFire = v end)
+    mkToggle(GunModsBox, "Equip Faster", "GunMods_EquipFaster", false, function(v)
+        getgenv().RageSettings.EquipFaster = v
+        UpdateWeaponMods()
+    end)
+    mkToggle(GunModsBox, "Anti Katana", "GunMods_AntiKatana", false, function(v) getgenv().RageSettings.AntiKatana = v end)
+    mkSlider(GunModsBox, "Anti Katana Delay (sec)", "GunMods_AntiKatanaDelay", 0.0, 1.0, 0.01, 0.0, function(v)
+        getgenv().RageSettings.AntiKatanaDelay = v
+    end)
+    mkToggle(GunModsBox, "Instant Scope", "GunMods_InstantScope", false, function(v) getgenv().RageSettings.InstantScope = v end)
+
+    local cameraControllerCache = nil
+    _conns[#_conns + 1] = RunService.RenderStepped:Connect(function()
+        if getgenv().RageSettings and getgenv().RageSettings.Enabled and getgenv().RageSettings.InstantScope then
+            if not cameraControllerCache then
+                pcall(function()
+                    local ps = lp:FindFirstChild("PlayerScripts")
+                    local ctrl = ps and ps:FindFirstChild("Controllers")
+                    local cc = ctrl and ctrl:FindFirstChild("CameraController")
+                    if cc then cameraControllerCache = require(cc) end
+                end)
+            end
+            if cameraControllerCache and type(cameraControllerCache) == "table" then
+                local wSpring = cameraControllerCache._fov_weapons_spring
+                local gSpring = cameraControllerCache._fov_gameplay_spring
+                if wSpring and gSpring then
+                    wSpring.Speed = 9999
+                    wSpring.Value = wSpring.Target
+                    gSpring.Speed = 9999
+                    gSpring.Value = gSpring.Target
+                end
+            end
+        end
+    end)
+
+    -- ========== AUTO WEPON ==========
+    local autoLoadoutEnabled = false
+    _awDisable = function() autoLoadoutEnabled = false end
+    local ChosenWeapons = {}
+    local WeaponLists = {}
+
+    local AutoLoadout_ItemLibrary = nil
+    local AutoLoadout_FighterController = nil
+    local AutoLoadout_DuelController = nil
+
+    pcall(function()
+        local Modules = ReplicatedStorage:FindFirstChild("Modules") or ReplicatedStorage:WaitForChild("Modules", 3)
+        if Modules and Modules:FindFirstChild("ItemLibrary") then
+            AutoLoadout_ItemLibrary = require(Modules.ItemLibrary)
+        end
+    end)
+    pcall(function()
+        local ps = lp:FindFirstChild("PlayerScripts") or lp:WaitForChild("PlayerScripts", 3)
+        local Controllers = ps and (ps:FindFirstChild("Controllers") or ps:WaitForChild("Controllers", 3))
+        if Controllers then
+            if Controllers:FindFirstChild("FighterController") then
+                AutoLoadout_FighterController = require(Controllers.FighterController)
+            end
+            if Controllers:FindFirstChild("DuelController") then
+                AutoLoadout_DuelController = require(Controllers.DuelController)
+            end
+        end
+    end)
+
+    local function refreshWeapons()
+        _fixId()
+        if not AutoLoadout_ItemLibrary then
+            pcall(function()
+                local Modules = ReplicatedStorage:FindFirstChild("Modules")
+                if Modules and Modules:FindFirstChild("ItemLibrary") then
+                    AutoLoadout_ItemLibrary = require(Modules.ItemLibrary)
+                end
+            end)
+        end
+        if not AutoLoadout_FighterController then
+            pcall(function()
+                local ps = lp:FindFirstChild("PlayerScripts")
+                local Controllers = ps and ps:FindFirstChild("Controllers")
+                if Controllers and Controllers:FindFirstChild("FighterController") then
+                    AutoLoadout_FighterController = require(Controllers.FighterController)
+                end
+            end)
+        end
+        if not AutoLoadout_DuelController then
+            pcall(function()
+                local ps = lp:FindFirstChild("PlayerScripts")
+                local Controllers = ps and ps:FindFirstChild("Controllers")
+                if Controllers and Controllers:FindFirstChild("DuelController") then
+                    AutoLoadout_DuelController = require(Controllers.DuelController)
+                end
+            end)
+        end
+        _fixId()
+        if not AutoLoadout_ItemLibrary then return end
+
+        local localFighter = AutoLoadout_FighterController and AutoLoadout_FighterController.LocalFighter
+        local maxSlots = (localFighter and type(localFighter.GetMaxEquippableWeapons) == "function" and localFighter:GetMaxEquippableWeapons()) or 4
+        for slotIndex = 1, maxSlots do
+            local weapons = {}
+            local classData = AutoLoadout_ItemLibrary.SlotToClass and AutoLoadout_ItemLibrary.SlotToClass[slotIndex]
+            local className = classData and classData.Name
+            if className then
+                local weaponPool = (localFighter and type(localFighter.Get) == "function" and localFighter:Get("WeaponPool")) or {}
+                local filterType = (localFighter and type(localFighter.Get) == "function" and localFighter:Get("WeaponPoolFilterType")) or ""
+                local itemsList = AutoLoadout_ItemLibrary.ItemsAlphabetized or {}
+                for _, itemName in ipairs(itemsList) do
+                    local itemData = AutoLoadout_ItemLibrary.Items and AutoLoadout_ItemLibrary.Items[itemName]
+                    if itemData and itemData.Class == className then
+                        local isBlacklisted = (filterType == "Blacklist") and table.find(weaponPool, itemName)
+                        local canUse = localFighter and type(localFighter.CanUseWeapon) == "function" and localFighter:CanUseWeapon(itemName)
+                        if (canUse or isBlacklisted) or (not localFighter) then
+                            table.insert(weapons, itemName)
+                        end
+                    end
+                end
+            end
+            if #weapons > 0 then
+                WeaponLists[slotIndex] = weapons
+            elseif not WeaponLists[slotIndex] or #WeaponLists[slotIndex] == 0 then
+                WeaponLists[slotIndex] = { "None" }
+            end
+            if ChosenWeapons[slotIndex] == nil or ChosenWeapons[slotIndex] == "None" then
+                if localFighter and WeaponLists[slotIndex] and WeaponLists[slotIndex][1] and WeaponLists[slotIndex][1] ~= "None" then
+                    ChosenWeapons[slotIndex] = WeaponLists[slotIndex][1]
+                end
+            end
+        end
+        _fixId()
+    end
+
+    refreshWeapons()
+
+    local enforceAutoLoadout
+    createBindFeature(
+        AutoWeponBox,
+        "AW",
+        "AutoWepon",
+        function() return autoLoadoutEnabled end,
+        function(v)
+            autoLoadoutEnabled = v
+            if v and enforceAutoLoadout then
+                enforceAutoLoadout()
+            end
+        end
+    )
+    AutoWeponBox:CreateDivider()
+
+    local list1 = (WeaponLists[1] and #WeaponLists[1] > 0 and WeaponLists[1]) or { "None" }
+    local list2 = (WeaponLists[2] and #WeaponLists[2] > 0 and WeaponLists[2]) or { "None" }
+    local list3 = (WeaponLists[3] and #WeaponLists[3] > 0 and WeaponLists[3]) or { "None" }
+    local list4 = (WeaponLists[4] and #WeaponLists[4] > 0 and WeaponLists[4]) or { "None" }
+    ChosenWeapons[1] = ChosenWeapons[1] or list1[1]
+    ChosenWeapons[2] = ChosenWeapons[2] or list2[1]
+    ChosenWeapons[3] = ChosenWeapons[3] or list3[1]
+    ChosenWeapons[4] = ChosenWeapons[4] or list4[1]
+
+    local PriDropObj = mkDropdown(AutoWeponBox, "Primary", "AW_PriLbl", "PriDrop", list1, ChosenWeapons[1], function(v) ChosenWeapons[1] = v end)
+    local SecDropObj = mkDropdown(AutoWeponBox, "Secondary", "AW_SecLbl", "SecDrop", list2, ChosenWeapons[2], function(v) ChosenWeapons[2] = v end)
+    local MelDropObj = mkDropdown(AutoWeponBox, "Melee", "AW_MelLbl", "MelDrop", list3, ChosenWeapons[3], function(v) ChosenWeapons[3] = v end)
+    local UtiDropObj = mkDropdown(AutoWeponBox, "Utility", "AW_UtiLbl", "UtiDrop", list4, ChosenWeapons[4], function(v) ChosenWeapons[4] = v end)
+
+    local dropObjs = { PriDropObj, SecDropObj, MelDropObj, UtiDropObj }
+    local dropIds  = { "PriDrop", "SecDrop", "MelDrop", "UtiDrop" }
+
+    local function updateWeaponLabels()
+        _fixId()
+        for i = 1, 4 do
+            local drop = dropObjs[i]
+            local list = WeaponLists[i]
+            if drop and list and #list > 0 then
+                local cfgItem = _cfgItems[dropIds[i]]
+                local current = cfgItem and cfgItem.get() or ChosenWeapons[i]
+                local targetVal = nil
+                if current and current ~= "None" and table.find(list, current) then
+                    targetVal = current
+                elseif ChosenWeapons[i] and ChosenWeapons[i] ~= "None" and table.find(list, ChosenWeapons[i]) then
+                    targetVal = ChosenWeapons[i]
+                else
+                    targetVal = list[1]
+                end
+                pcall(function()
+                    if drop.Set then
+                        drop:Set({ Options = list, CurrentOption = { targetVal } })
+                    end
+                end)
+                if targetVal then
+                    ChosenWeapons[i] = targetVal
+                    if cfgItem then cfgItem.set(targetVal) end
+                end
+            end
+        end
+    end
+
+    AutoWeponBox:CreateButton({
+        Name = "Refresh Weapons Data",
+        Callback = function()
+            refreshWeapons()
+            updateWeaponLabels()
+        end,
+    }, "AW_RefreshBtn")
+
+    local lastAutoLoadoutTime = 0
+    local function triggerAutoLoadout()
+        if not autoLoadoutEnabled then return end
+        if os.clock() - lastAutoLoadoutTime < 1 then return end
+        lastAutoLoadoutTime = os.clock()
+
+        local validLoadout = {}
+        local maxSlots = AutoLoadout_FighterController and AutoLoadout_FighterController.LocalFighter and AutoLoadout_FighterController.LocalFighter:GetMaxEquippableWeapons() or 4
+        local index = 1
+        for i = 1, maxSlots do
+            if ChosenWeapons[i] and ChosenWeapons[i] ~= "None" then
+                validLoadout[index] = ChosenWeapons[i]
+                index = index + 1
+            end
+        end
+        if #validLoadout == 0 then return end
+
+        local duel = AutoLoadout_DuelController and AutoLoadout_DuelController:GetDuel(lp)
+        if duel and duel.LocalDueler and duel.LocalDueler:GetStaggeredSpawnsTurn() then
+            ReplicatedStorage.Remotes.Duels.PickWeaponsAheadOfTime:FireServer(validLoadout)
+        else
+            ReplicatedStorage.Remotes.Replication.Fighter.PickWeapons:FireServer(validLoadout)
+        end
+    end
+
+    local _autoLoadoutEnforced = false
+    enforceAutoLoadout = function()
+        if _autoLoadoutEnforced then return end
+        _autoLoadoutEnforced = true
+        local function hideExpectedUI(guiObj)
+            if not autoLoadoutEnabled then return end
+            local nameStr = string.lower(guiObj.Name)
+            if string.find(nameStr, "pickweapon") or string.find(nameStr, "weaponselect") then
+                task.spawn(function()
+                    if guiObj:IsA("ScreenGui") then
+                        guiObj.Enabled = false
+                        _conns[#_conns + 1] = guiObj:GetPropertyChangedSignal("Enabled"):Connect(function()
+                            if autoLoadoutEnabled and guiObj.Enabled then
+                                guiObj.Enabled = false; refreshWeapons(); triggerAutoLoadout()
+                            end
+                        end)
+                    elseif guiObj:IsA("GuiObject") then
+                        guiObj.Visible = false
+                        _conns[#_conns + 1] = guiObj:GetPropertyChangedSignal("Visible"):Connect(function()
+                            if autoLoadoutEnabled and guiObj.Visible then
+                                guiObj.Visible = false; refreshWeapons(); triggerAutoLoadout()
+                            end
+                        end)
+                    end
+                end)
+                refreshWeapons()
+                triggerAutoLoadout()
+            end
+        end
+
+        local PlayerGui = lp:WaitForChild("PlayerGui")
+        _conns[#_conns + 1] = PlayerGui.DescendantAdded:Connect(hideExpectedUI)
+        task.spawn(function()
+            for i, desc in ipairs(PlayerGui:GetDescendants()) do
+                hideExpectedUI(desc)
+                if i % 300 == 0 then task.wait() end
+            end
+        end)
+
+        local function attachToFighter()
+            if AutoLoadout_FighterController and AutoLoadout_FighterController.LocalFighter and type(AutoLoadout_FighterController.LocalFighter.GetPropertyChangedSignal) == "function" then
+                pcall(function()
+                    _conns[#_conns + 1] = AutoLoadout_FighterController.LocalFighter:GetPropertyChangedSignal("CanPickWeapons"):Connect(function()
+                        if autoLoadoutEnabled and AutoLoadout_FighterController.LocalFighter:Get("CanPickWeapons") then
+                            refreshWeapons(); triggerAutoLoadout()
+                        end
+                    end)
+                end)
+            end
+        end
+
+        if AutoLoadout_FighterController then
+            attachToFighter()
+            if type(AutoLoadout_FighterController.FighterAdded) == "userdata" then
+                _conns[#_conns + 1] = AutoLoadout_FighterController.FighterAdded:Connect(attachToFighter)
+            end
+        end
+    end
+
+    task.spawn(function()
+        pcall(function()
+            local Modules = ReplicatedStorage and ReplicatedStorage:WaitForChild("Modules", 10)
+            local il = Modules and Modules:WaitForChild("ItemLibrary", 10)
+            if il then AutoLoadout_ItemLibrary = require(il) end
+            local playerScripts = lp and lp:WaitForChild("PlayerScripts", 10)
+            local Controllers = playerScripts and playerScripts:WaitForChild("Controllers", 10)
+            if Controllers then
+                local fc = Controllers:WaitForChild("FighterController", 10)
+                if fc then AutoLoadout_FighterController = require(fc) end
+                local dc = Controllers:WaitForChild("DuelController", 10)
+                if dc then AutoLoadout_DuelController = require(dc) end
+            end
+        end)
+
+        task.wait(1)
+        refreshWeapons()
+        updateWeaponLabels()
+        if autoLoadoutEnabled and enforceAutoLoadout then
+            enforceAutoLoadout()
+        end
+    end)
+
+    _conns[#_conns + 1] = lp.CharacterAdded:Connect(function()
+        task.wait(1.5)
+        if autoLoadoutEnabled then
+            refreshWeapons()
+            triggerAutoLoadout()
+        end
+    end)
+end
+
 if _runAutoLoad then
     task.delay(0.15, _runAutoLoad)
 end
@@ -2497,6 +3028,15 @@ end
 getgenv()._AimLockSL_Cleanup = function()
     if getgenv().SilentConfig then
         getgenv().SilentConfig.Enabled = false
+    end
+    if getgenv().RageSettings then
+        getgenv().RageSettings.Enabled = false
+    end
+    if _gmRestoreWeaponStats then
+        _gmRestoreWeaponStats()
+    end
+    if _awDisable then
+        _awDisable()
     end
     espSettings.MasterEnabled = false
     teamEspSettings.Enabled = false
