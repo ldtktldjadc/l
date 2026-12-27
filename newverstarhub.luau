@@ -1555,6 +1555,7 @@ local ResBox         = VisualsTab:CreateGroupbox({ Name = "Resolution", Column =
 local FlyBox         = MovementTab:CreateGroupbox({ Name = "Fly", Column = 1, Style = 1 }, "MOV_Fly")
 local NoclipBox      = MovementTab:CreateGroupbox({ Name = "Noclip", Column = 2, Style = 1 }, "MOV_Noclip")
 local GunModsBox     = MiscTab:CreateGroupbox({ Name = "Gun Mods", Column = 1, Style = 1 }, "MISC_GunMods")
+local UnlockAllBox   = MiscTab:CreateGroupbox({ Name = "Unlock All", Column = 1, Style = 1 }, "MISC_UnlockAll")
 local AutoWeponBox   = MiscTab:CreateGroupbox({ Name = "AutoWepon", Column = 2, Style = 1 }, "MISC_AutoWepon")
 local SettingMenuBox = SettingTab:CreateGroupbox({ Name = "Menu", Column = 1, Style = 1 }, "SET_Menu")
 local CfgBox         = SettingTab:CreateGroupbox({ Name = "Configuration", Column = 2, Style = 1 }, "SET_Cfg")
@@ -3040,6 +3041,1262 @@ do
     end)
 end
 
+-- ========== UNLOCK ALL (MISC) ==========
+local _uaCleanup = nil
+do
+    local _cloneref = cloneref or function(x) return x end
+    local _getid = getthreadidentity or getidentity or function() return 8 end
+    local _rawsetid = setthreadidentity or set_thread_identity or setidentity or function() end
+    local function _setid(id)
+        pcall(_rawsetid, id)
+    end
+    local function _restoreId(oldId)
+        local target = (type(oldId) == "number" and oldId >= 7) and oldId or 8
+        pcall(_rawsetid, target)
+    end
+
+    if not getgenv()._KETY_OrigRequire then
+        getgenv()._KETY_OrigRequire = require
+    end
+    if not getgenv()._KETY_ReqCache then
+        getgenv()._KETY_ReqCache = {}
+    end
+    local _origRequire = getgenv()._KETY_OrigRequire
+    local _reqCache = getgenv()._KETY_ReqCache
+    local function _uaRequire(mod, ...)
+        if mod ~= nil and _reqCache[mod] ~= nil then
+            return _reqCache[mod]
+        end
+        _fixId()
+        local res = table.pack(pcall(_origRequire, mod, ...))
+        _fixId()
+        if not res[1] then
+            error(res[2], 2)
+        end
+        if mod ~= nil and res[2] ~= nil then
+            _reqCache[mod] = res[2]
+        end
+        return table.unpack(res, 2, res.n)
+    end
+
+    local _plrs = _cloneref(game:GetService("Players"))
+    local _rs   = _cloneref(game:GetService("ReplicatedStorage"))
+    local _cs   = _cloneref(game:GetService("CollectionService"))
+    local _lp   = _plrs.LocalPlayer or lp
+
+    local _uaInitialized = false
+    local _uaInitializing = false
+    local _ncHookedThisRun = false
+    local _pendingConfigState = nil
+
+    local _eq, _favs = {}, {}
+    local _lastWep = nil
+    local _isInvertedState = false
+    local _noneCosmetic = "NONE_COSMETIC"
+    local _vmRestoreDatas = {}
+    local _buildingWep = nil
+    local _cachedInv = nil
+    local _dataRestore = nil
+
+    local _enumLib, _toEnumTbl
+    local _cosLib, _itmLib, _datUtil, _datCtrl, _fightCtrl
+    local _equipment, _lobby, _cosmeticSlot, _cosmeticViewportFrame
+    local _clientEntity, _clientItem, _clientViewModel
+
+    local _cosTypes = { "Skin", "Wrap", "Charm", "Finisher", "Dance", "Emote" }
+    local _itemCosSet = { Skin = true, Wrap = true, Charm = true, Finisher = true }
+
+    getgenv().UnlockAllEnabled = false
+
+    local ua = {
+        enabled = false,
+        eq = _eq,
+        favs = _favs,
+        lastWep = nil,
+        isInvertedState = false,
+        vmRestoreDatas = _vmRestoreDatas,
+    }
+    getgenv()._ALSL_UA = ua
+
+    local function _encKey(k)
+        if type(k) ~= "string" then return k end
+        if _toEnumTbl and rawget(_toEnumTbl, k) ~= nil then return rawget(_toEnumTbl, k) end
+        if _enumLib and _enumLib.ToEnum then
+            local ok, v = pcall(_enumLib.ToEnum, _enumLib, k)
+            if ok and v ~= nil then return v end
+        end
+        return k
+    end
+
+    local function _encTable(t)
+        local out = {}
+        for k, v in next, t, nil do
+            out[type(k) == "string" and _encKey(k) or k] = v
+        end
+        return out
+    end
+
+    local function _isCosType(cosObj)
+        if not cosObj then return false end
+        local t = rawget(cosObj, "Type") or cosObj.Type
+        for _, ct in ipairs(_cosTypes) do
+            if t == ct then return true end
+        end
+        return false
+    end
+
+    local function _mkCosmetic(nm, ctype, opts)
+        if not nm or nm == "None" or nm == "" or nm == _noneCosmetic then return nil end
+        local _base = _cosLib and _cosLib.Cosmetics and _cosLib.Cosmetics[nm]
+        local _d = {}
+        if _base then
+            for k, v in pairs(_base) do _d[k] = v end
+        end
+        _d.Name = nm
+        _d.Type = _d.Type or ctype
+        if opts then
+            if opts.inverted ~= nil then _d.Inverted = opts.inverted or nil end
+            if opts.favoritesOnly ~= nil then _d.OnlyUseFavorites = opts.favoritesOnly or nil end
+        end
+        return _d
+    end
+
+    local function _stripForSave()
+        if _pendingConfigState then
+            return _pendingConfigState
+        end
+        local _out = {}
+        for wn, cos in pairs(_eq) do
+            if type(cos) == "table" then
+                _out[wn] = {}
+                for ct, cd in pairs(cos) do
+                    if type(cd) == "table" and cd.Name then
+                        _out[wn][ct] = {
+                            Name = cd.Name,
+                            Inverted = cd.Inverted and true or nil,
+                            OnlyUseFavorites = cd.OnlyUseFavorites and true or nil,
+                        }
+                    end
+                end
+                if not next(_out[wn]) then _out[wn] = nil end
+            end
+        end
+        local _favOut = {}
+        for wn, fv in pairs(_favs) do
+            if type(fv) == "table" then
+                _favOut[wn] = {}
+                for nm, v in pairs(fv) do
+                    if v then _favOut[wn][nm] = true end
+                end
+                if not next(_favOut[wn]) then _favOut[wn] = nil end
+            end
+        end
+        return { equipped = _out, favorites = _favOut }
+    end
+
+    local function _buildFullInv()
+        if _cachedInv then return _cachedInv end
+        local _allItems = {}
+        if _itmLib and rawget(_itmLib, "Items") then
+            for k in next, rawget(_itmLib, "Items"), nil do
+                _allItems[k] = true
+            end
+        end
+        local _inv = {}
+        if _cosLib and rawget(_cosLib, "Cosmetics") then
+            for k, v in next, rawget(_cosLib, "Cosmetics"), nil do
+                local ct = rawget(v, "Type")
+                if ct == "Skin" or ct == "Finisher" or ct == "Emote" or ct == "Dance" then
+                    _inv[k] = true
+                elseif ct == "Wrap" or ct == "Charm" then
+                    _inv[k] = _allItems
+                end
+            end
+        end
+        _cachedInv = _inv
+        return _inv
+    end
+
+    local function _getOriginalData(key)
+        if _dataRestore and _dataRestore.Inner then
+            return rawget(_dataRestore.Inner, key)
+        end
+        local cd = _datCtrl and rawget(_datCtrl, "CurrentData")
+        local d = cd and rawget(cd, "Data")
+        return d and rawget(d, key)
+    end
+
+    local function _getSpoofedField(key)
+        if not ua.enabled then return nil end
+        if key == "CosmeticInventory" then
+            return _buildFullInv()
+        elseif key == "FavoritedCosmetics" then
+            local orig = _getOriginalData("FavoritedCosmetics")
+            local res = orig and table.clone(orig) or {}
+            for wep, fv in pairs(_favs) do
+                if type(fv) == "table" then
+                    res[wep] = res[wep] and table.clone(res[wep]) or {}
+                    for nm, isFav in pairs(fv) do
+                        res[wep][nm] = isFav
+                    end
+                end
+            end
+            return res
+        end
+        return nil
+    end
+
+    local function _triggerDataChanged(key)
+        local curData = (_dataRestore and _dataRestore.Current) or (_datCtrl and rawget(_datCtrl, "CurrentData"))
+        if not curData then return end
+        local evs = rawget(curData, "_value_changed_events")
+        local ev = evs and rawget(evs, key)
+        if ev ~= nil then
+            local mt = getmetatable(ev)
+            local idx = mt and rawget(mt, "__index")
+            local fire = type(idx) == "table" and rawget(idx, "Fire")
+            if fire then
+                coroutine.wrap(fire)(ev)
+            end
+        end
+    end
+
+    local function _callMethod(obj, methodName)
+        if not obj then return end
+        local mt = getmetatable(obj)
+        local idx = mt and rawget(mt, "__index")
+        local fn = type(idx) == "table" and rawget(idx, methodName) or rawget(obj, methodName)
+        if type(fn) == "function" then
+            coroutine.wrap(fn)(obj)
+        end
+    end
+
+    local function _cosmeticsSelectionScene()
+        task.spawn(function()
+            local oldId = _getid()
+            _setid(2)
+            pcall(function()
+                local cosUI = _equipment and _equipment.Interface and _equipment.Interface.Customize and _equipment.Interface.Customize.Cosmetics
+                _callMethod(cosUI, "OnStateChanged")
+            end)
+            _restoreId(oldId)
+        end)
+    end
+
+    local function _equipmentScene()
+        task.spawn(function()
+            local oldId = _getid()
+            _setid(2)
+            pcall(function()
+                local cosUI = _equipment and _equipment.Interface and _equipment.Interface.Customize and _equipment.Interface.Customize.Cosmetics
+                local fltMod = _equipment and rawget(_equipment, "FloatingModel")
+                local btns = _lobby and rawget(_lobby, "Buttons")
+                _callMethod(cosUI, "_BulkUpdateEquipped")
+                _callMethod(btns, "_UpdateButtonInformation")
+                _callMethod(fltMod, "_GenerateViewModel")
+            end)
+            _restoreId(oldId)
+        end)
+    end
+
+    local function _buildPatchedWeaponData(origWep, wn)
+        if not origWep or not ua.enabled then return origWep end
+        local sel = _eq[wn]
+        if not sel then return origWep end
+        local m = table.clone(origWep)
+        m.Name = wn
+        for ct in pairs(_itemCosSet) do
+            local cd = sel[ct]
+            if cd ~= nil then
+                if cd.Name == _noneCosmetic or cd.Name == "None" then
+                    m[ct] = nil
+                elseif ct == "Wrap" then
+                    m.Wrap = { Name = cd.Name, Inverted = cd.Inverted or nil, OnlyUseFavorites = cd.OnlyUseFavorites or nil }
+                else
+                    m[ct] = { Name = cd.Name, OnlyUseFavorites = cd.OnlyUseFavorites or nil }
+                end
+            end
+        end
+        m.Level = rawget(origWep, "Level")
+        m.Prestige = rawget(origWep, "Prestige")
+        m.XP = rawget(origWep, "XP")
+        return m
+    end
+
+    local function _applyVmCosmetics(wn, dataTbl, encFn, includeName)
+        if not ua.enabled then return dataTbl end
+        local sel = _eq[wn]
+        if not sel or not dataTbl then return dataTbl end
+        encFn = encFn or function(x) return x end
+        if includeName and sel.Skin and sel.Skin.Name then
+            if sel.Skin.Name == _noneCosmetic then
+                dataTbl[encFn("Name")] = wn
+                dataTbl[encFn("Skin")] = nil
+            else
+                dataTbl[encFn("Name")] = sel.Skin.Name
+                dataTbl[encFn("Skin")] = { Name = sel.Skin.Name }
+            end
+        elseif sel.Skin and sel.Skin.Name then
+            if sel.Skin.Name == _noneCosmetic then
+                dataTbl[encFn("Skin")] = nil
+            else
+                dataTbl[encFn("Skin")] = { Name = sel.Skin.Name }
+            end
+        end
+        if sel.Wrap and sel.Wrap.Name then
+            if sel.Wrap.Name == _noneCosmetic then
+                dataTbl[encFn("Wrap")] = nil
+            else
+                dataTbl[encFn("Wrap")] = { Name = sel.Wrap.Name, Inverted = sel.Wrap.Inverted == true }
+            end
+        end
+        if sel.Charm and sel.Charm.Name then
+            if sel.Charm.Name == _noneCosmetic then
+                dataTbl[encFn("Charm")] = nil
+            else
+                dataTbl[encFn("Charm")] = { Name = sel.Charm.Name }
+            end
+        end
+        return dataTbl
+    end
+
+    local function _getLocalFighter()
+        if not _fightCtrl then return nil end
+        local ptf = rawget(_fightCtrl, "_player_to_fighter")
+        if ptf and ptf[_lp] then return ptf[_lp] end
+        local ok, f = pcall(_fightCtrl.GetFighter, _fightCtrl, _lp)
+        return ok and f or nil
+    end
+
+    local function _reloadViewModel(wn)
+        pcall(function()
+            local f = _getLocalFighter()
+            if not f or not rawget(f, "Items") or not _clientItem or not _clientViewModel then return end
+            for _, itm in pairs(rawget(f, "Items")) do
+                if rawget(itm, "Name") == wn then
+                    local vm = rawget(itm, "ViewModel")
+                    local data = vm and rawget(vm, "Data")
+                    if vm and data then
+                        if ua.enabled and _eq[wn] and not _vmRestoreDatas[wn] then
+                            _vmRestoreDatas[wn] = table.clone(data)
+                        end
+                        local restoreData = _vmRestoreDatas[wn]
+                        coroutine.wrap(function()
+                            local oldId = _getid()
+                            _setid(2)
+                            coroutine.wrap(rawget(_clientViewModel, "Destroy"))(vm)
+                            _restoreId(oldId)
+                        end)()
+                        local newData
+                        if ua.enabled and _eq[wn] then
+                            newData = _applyVmCosmetics(wn, table.clone(restoreData or data), nil, true)
+                        else
+                            newData = restoreData and table.clone(restoreData) or data
+                        end
+                        local payload = _encTable({ Data = _encTable(newData) })
+                        local newVm = coroutine.wrap(function()
+                            local oldId = _getid()
+                            _setid(2)
+                            local created = coroutine.wrap(rawget(_clientItem, "_CreateViewModel"))(itm, payload)
+                            _restoreId(oldId)
+                            return created
+                        end)()
+                        if newVm then
+                            rawset(itm, "ViewModel", newVm)
+                            local fMt = getmetatable(f)
+                            local getArms = fMt and rawget(fMt, "__index") and rawget(rawget(fMt, "__index"), "GetArmsData")
+                            if type(getArms) == "function" then
+                                local armsData = table.pack(coroutine.wrap(getArms)(f))
+                                coroutine.wrap(function()
+                                    local oldId = _getid()
+                                    _setid(2)
+                                    coroutine.wrap(rawget(_clientViewModel, "SetArmsData"))(newVm, unpack(armsData, 1, armsData.n))
+                                    coroutine.wrap(rawget(_clientViewModel, "Equip"))(newVm, true)
+                                    _restoreId(oldId)
+                                end)()
+                            end
+                            local eqSpring = rawget(newVm, "_equip_spring")
+                            if eqSpring then
+                                rawset(eqSpring, "_position0", 0)
+                                rawset(eqSpring, "_velocity0", 0)
+                            end
+                        end
+                    end
+                end
+            end
+        end)
+    end
+
+    local function _refreshWeaponCosmetics(wn)
+        _triggerDataChanged("WeaponInventory")
+        _triggerDataChanged("WeaponData")
+        _equipmentScene()
+        if wn then _reloadViewModel(wn) end
+    end
+
+    local function _refreshAllUnlockAll(extraWeapons)
+        if not _uaInitialized then return end
+        _triggerDataChanged("CosmeticInventory")
+        _triggerDataChanged("FavoritedCosmetics")
+        _triggerDataChanged("WeaponInventory")
+        _triggerDataChanged("WeaponData")
+        _cosmeticsSelectionScene()
+        _equipmentScene()
+        local seen = {}
+        if type(extraWeapons) == "table" then
+            for wn in pairs(extraWeapons) do
+                if not seen[wn] then
+                    seen[wn] = true
+                    _reloadViewModel(wn)
+                end
+            end
+        end
+        for wn in pairs(_eq) do
+            if not seen[wn] then
+                seen[wn] = true
+                _reloadViewModel(wn)
+            end
+        end
+        for wn in pairs(_vmRestoreDatas) do
+            if not seen[wn] then
+                seen[wn] = true
+                _reloadViewModel(wn)
+            end
+        end
+    end
+
+    local function _pushItemChoiceFromUI()
+        if not ua.enabled or not _equipment then return end
+        local eqState = rawget(_equipment, "EquipmentState")
+        if not eqState then return end
+        local wn = rawget(eqState, "SelectedWeapon")
+        local ct = rawget(eqState, "CustomizingType")
+        local cn = rawget(eqState, "SelectedCosmetic")
+        if not wn or not ct or not _itemCosSet[ct] then return end
+        _eq[wn] = _eq[wn] or {}
+        if not cn or cn == "None" or cn == "" or cn == _noneCosmetic then
+            _eq[wn][ct] = nil
+            if not next(_eq[wn]) then _eq[wn] = nil end
+        else
+            local cloned = _mkCosmetic(cn, ct, {
+                inverted = (ct == "Wrap") and (_isInvertedState == true) or nil,
+                favoritesOnly = _eq[wn][ct] and _eq[wn][ct].OnlyUseFavorites,
+            })
+            if cloned then _eq[wn][ct] = cloned end
+        end
+        _refreshWeaponCosmetics(wn)
+    end
+
+    local function _applyDecodedState(val)
+        if type(val) ~= "table" then return end
+        if not (_uaInitialized and _cosLib) then
+            _pendingConfigState = val
+            return
+        end
+        _pendingConfigState = nil
+        local touched = {}
+        for wn in pairs(_eq) do touched[wn] = true end
+        local newFavs = {}
+        if type(val.favorites) == "table" then
+            for wn, fv in pairs(val.favorites) do
+                if type(wn) == "string" and type(fv) == "table" then
+                    newFavs[wn] = {}
+                    for nm, isFav in pairs(fv) do
+                        if isFav then newFavs[wn][nm] = true end
+                    end
+                    if not next(newFavs[wn]) then newFavs[wn] = nil end
+                end
+            end
+        end
+        local newEq = {}
+        if type(val.equipped) == "table" then
+            for wn, cos in pairs(val.equipped) do
+                if type(wn) == "string" and type(cos) == "table" then
+                    newEq[wn] = {}
+                    for ct, sd in pairs(cos) do
+                        if type(ct) == "string" and type(sd) == "table" and sd.Name then
+                            local cloned = _mkCosmetic(sd.Name, ct, {
+                                inverted = sd.Inverted,
+                                favoritesOnly = sd.OnlyUseFavorites,
+                            })
+                            if cloned then
+                                newEq[wn][ct] = cloned
+                                touched[wn] = true
+                            end
+                        end
+                    end
+                    if not next(newEq[wn]) then newEq[wn] = nil end
+                end
+            end
+        end
+        _favs = newFavs
+        _eq = newEq
+        ua.favs = _favs
+        ua.eq = _eq
+        if ua.enabled then
+            _refreshAllUnlockAll(touched)
+        end
+    end
+
+    -- Expose active instance callbacks so already-installed module hooks always target latest script run
+    ua.getOriginalData = _getOriginalData
+    ua.getSpoofedField = _getSpoofedField
+    ua.buildPatchedWeaponData = _buildPatchedWeaponData
+    ua.applyVmCosmetics = _applyVmCosmetics
+    ua.mkCosmetic = _mkCosmetic
+    ua.isCosType = _isCosType
+    ua.encKey = _encKey
+    ua.refreshWeaponCosmetics = _refreshWeaponCosmetics
+    ua.pushFromUI = _pushItemChoiceFromUI
+    ua.triggerDataChanged = _triggerDataChanged
+    ua.getLocalFighter = _getLocalFighter
+    ua.setInverted = function(v) _isInvertedState = (v == true); ua.isInvertedState = _isInvertedState end
+    ua.getInverted = function() return _isInvertedState end
+    ua.toggleFavFromUI = function(wn, ct, cn)
+        if not ua.enabled then return end
+        if wn and ct and _itemCosSet[ct] and cn then
+            _favs[wn] = _favs[wn] or {}
+            _favs[wn][cn] = not _favs[wn][cn] or nil
+            _triggerDataChanged("FavoritedCosmetics")
+        end
+    end
+    ua.setBuildingWep = function(w) _buildingWep = w end
+    ua.getBuildingWep = function() return _buildingWep end
+
+    local function _registerNamecallHook()
+        if _ncHookedThisRun or not hookmetamethod then return end
+        local _remotes   = _rs:FindFirstChild("Remotes")
+        local _dataRem   = _remotes and _remotes:FindFirstChild("Data")
+        local _equipRem  = _dataRem and _dataRem:FindFirstChild("EquipCosmetic")
+        local _favRem    = _dataRem and _dataRem:FindFirstChild("FavoriteCosmetic")
+        local _repRem    = _remotes and _remotes:FindFirstChild("Replication")
+        local _fightRem  = _repRem and _repRem:FindFirstChild("Fighter")
+        local _useItmRem = _fightRem and _fightRem:FindFirstChild("UseItem")
+
+        if _equipRem and getgenv().KETY_HookNamecall then
+            _ncHookedThisRun = true
+            getgenv().KETY_HookNamecall({"FireServer"}, function(_onc) return function(self, ...)
+                if not ua.enabled then
+                    return _onc(self, ...)
+                end
+                if _useItmRem and self == _useItmRem then
+                    local _f = _getLocalFighter()
+                    local _eqItm = _f and rawget(_f, "EquippedItem")
+                    if _eqItm and _eqItm.Name then
+                        _lastWep = _eqItm.Name
+                        ua.lastWep = _lastWep
+                    end
+                    return _onc(self, ...)
+                end
+                if self ~= _equipRem and self ~= _favRem then
+                    return _onc(self, ...)
+                end
+                local _a = {...}
+
+                if self == _equipRem then
+                    local _wn   = _a[1]
+                    local _ct   = _a[2]
+                    local _cn   = _a[3]
+                    local _opts = _a[4] or {}
+                    _eq[_wn] = _eq[_wn] or {}
+                    if not _cn or _cn == "None" or _cn == "" or _cn == _noneCosmetic then
+                        _eq[_wn][_ct] = nil
+                        if not next(_eq[_wn]) then _eq[_wn] = nil end
+                    else
+                        local _cloned = _mkCosmetic(_cn, _ct, {
+                            inverted = _opts.IsInverted,
+                            favoritesOnly = _opts.OnlyUseFavorites,
+                        })
+                        if _cloned then _eq[_wn][_ct] = _cloned end
+                    end
+                    task.defer(function()
+                        _restoreId(8)
+                        _refreshWeaponCosmetics(_wn)
+                    end)
+                    return
+                end
+
+                if self == _favRem then
+                    local _cos = _cosLib and _cosLib.Cosmetics and _cosLib.Cosmetics[_a[2]]
+                    if _cos then
+                        _favs[_a[1]] = _favs[_a[1]] or {}
+                        _favs[_a[1]][_a[2]] = _a[3] or nil
+                        task.defer(function()
+                            _restoreId(8)
+                            _triggerDataChanged("FavoritedCosmetics")
+                        end)
+                    end
+                    return
+                end
+
+                return _onc(self, ...)
+            end end)
+        end
+    end
+
+    local function _initUnlockAll(onReady)
+        if _uaInitialized then
+            _registerNamecallHook()
+            if _pendingConfigState then
+                _applyDecodedState(_pendingConfigState)
+            end
+            if onReady then onReady() end
+            return
+        end
+        if _uaInitializing then return end
+        _uaInitializing = true
+
+        task.spawn(function()
+            local _pscripts = _lp and _lp:WaitForChild("PlayerScripts", 10)
+            local _ctrl = _pscripts and _pscripts:WaitForChild("Controllers", 10)
+            local _pmods = _pscripts and _pscripts:WaitForChild("Modules", 10)
+            local _mods = _rs and _rs:WaitForChild("Modules", 10)
+
+            pcall(function() if _mods then _enumLib = _uaRequire(_mods:WaitForChild("EnumLibrary", 10)) end end)
+            if _enumLib then pcall(function() _enumLib:WaitForEnumBuilder() end) end
+            _toEnumTbl = _enumLib and rawget(_enumLib, "_to_enum")
+
+            pcall(function() if _mods then _cosLib = _uaRequire(_mods:WaitForChild("CosmeticLibrary", 10)) end end)
+            pcall(function() if _mods then _itmLib = _uaRequire(_mods:WaitForChild("ItemLibrary", 10)) end end)
+            pcall(function() if _mods then _datUtil = _uaRequire(_mods:WaitForChild("PlayerDataUtility", 10)) end end)
+            pcall(function() if _ctrl then _datCtrl = _uaRequire(_ctrl:WaitForChild("PlayerDataController", 10)) end end)
+            pcall(function() if _ctrl then _fightCtrl = FighterController or _uaRequire(_ctrl:WaitForChild("FighterController", 10)) end end)
+
+            local _uiFolder = _pmods and _pmods:FindFirstChild("UserInterface")
+            pcall(function() if _uiFolder then _equipment = _uaRequire(_uiFolder:WaitForChild("Equipment", 5)) end end)
+            pcall(function() if _uiFolder then _lobby = _uaRequire(_uiFolder:WaitForChild("Lobby", 5)) end end)
+            pcall(function() if _pmods then _cosmeticSlot = _uaRequire(_pmods:WaitForChild("CosmeticSlot", 5)) end end)
+            pcall(function() if _pmods then _cosmeticViewportFrame = _uaRequire(_pmods:WaitForChild("CosmeticViewportFrame", 5)) end end)
+
+            local _crc = _pmods and _pmods:FindFirstChild("ClientReplicatedClasses")
+            pcall(function() if _crc then _clientEntity = _uaRequire(_crc:WaitForChild("ClientEntity", 5)) end end)
+            pcall(function() if _crc then _clientItem = _uaRequire(_crc.ClientFighter:WaitForChild("ClientItem", 5)) end end)
+            pcall(function() if _crc then _clientViewModel = _uaRequire(_crc.ClientFighter.ClientItem:WaitForChild("ClientViewModel", 5)) end end)
+
+            if _cosLib then
+                for _, fnName in ipairs({ "OwnsCosmeticNormally", "OwnsCosmeticUniversally", "OwnsCosmeticForWeapon", "OwnsCosmetic" }) do
+                    local orig = rawget(_cosLib, "_ALSL_Orig_" .. fnName) or _cosLib[fnName]
+                    if type(orig) == "function" then
+                        rawset(_cosLib, "_ALSL_Orig_" .. fnName, orig)
+                        _cosLib[fnName] = function(self, inv, nm, wep)
+                            local curUA = getgenv()._ALSL_UA
+                            if not (curUA and curUA.enabled) then
+                                return orig(self, inv, nm, wep)
+                            end
+                            if type(nm) == "string" and (nm:find("MISSING_") or nm == "Bubble Gun") then
+                                return orig(self, inv, nm, wep)
+                            end
+                            local c = _cosLib.Cosmetics and _cosLib.Cosmetics[nm]
+                            if c and curUA.isCosType(c) then return true end
+                            return orig(self, inv, nm, wep)
+                        end
+                    end
+                end
+            end
+
+            local function _hookCurrentData(curData)
+                if not curData then return end
+                if _dataRestore and _dataRestore.Current == curData then return end
+                local existingInner = rawget(curData, "_ALSL_OrigData")
+                local inner = existingInner or rawget(curData, "Data")
+                if not inner then return end
+                rawset(curData, "_ALSL_OrigData", inner)
+                _dataRestore = { Current = curData, Inner = inner }
+                local proxy = {}
+                for k, v in next, inner, nil do
+                    if k ~= "CosmeticInventory" and k ~= "FavoritedCosmetics" then
+                        rawset(proxy, k, v)
+                    end
+                end
+                rawset(curData, "Data", setmetatable(proxy, {
+                    __index = function(t, key)
+                        local curUA = getgenv()._ALSL_UA
+                        if curUA then
+                            local sp = curUA.getSpoofedField(key)
+                            if sp ~= nil then return sp end
+                        end
+                        local val = rawget(inner, key)
+                        if val ~= nil and key ~= "CosmeticInventory" and key ~= "FavoritedCosmetics" then
+                            rawset(t, key, val)
+                        end
+                        return val
+                    end,
+                    __newindex = function(t, key, val)
+                        rawset(inner, key, val)
+                        if key ~= "CosmeticInventory" and key ~= "FavoritedCosmetics" then
+                            rawset(t, key, val)
+                        end
+                    end,
+                }))
+            end
+
+            if _datCtrl then
+                if rawget(_datCtrl, "CurrentData") then
+                    _hookCurrentData(rawget(_datCtrl, "CurrentData"))
+                end
+                if rawget(_datCtrl, "PlayerDataAdded") then
+                    pcall(function()
+                        _conns[#_conns + 1] = rawget(_datCtrl, "PlayerDataAdded"):Connect(function()
+                            _hookCurrentData(rawget(_datCtrl, "CurrentData"))
+                        end)
+                    end)
+                end
+
+                local _origGet = rawget(_datCtrl, "_ALSL_Orig_Get") or _datCtrl.Get
+                if type(_origGet) == "function" then
+                    rawset(_datCtrl, "_ALSL_Orig_Get", _origGet)
+                    _datCtrl.Get = function(self, key)
+                        local curUA = getgenv()._ALSL_UA
+                        if curUA and curUA.enabled then
+                            local sp = curUA.getSpoofedField(key)
+                            if sp ~= nil then return sp end
+                        end
+                        return _origGet(self, key)
+                    end
+                end
+
+                pcall(function()
+                    local mt = getmetatable(_datCtrl)
+                    local idx = mt and rawget(mt, "__index")
+                    local gwd = idx and rawget(idx, "GetWeaponData")
+                    if type(gwd) == "function" and debug and debug.getconstants and debug.setconstant then
+                        for k, v in debug.getconstants(gwd) do
+                            if v == "GetWeaponData" then
+                                debug.setconstant(gwd, k, "GetWeaponData\0ohaio")
+                                break
+                            end
+                        end
+                        if _datUtil then
+                            rawset(_datUtil, "GetWeaponData\0ohaio", function(selfUtil, dataObj, wn)
+                                local curUA = getgenv()._ALSL_UA
+                                local origInv = curUA and curUA.getOriginalData("WeaponInventory")
+                                local origWep = nil
+                                if origInv then
+                                    for _, item in next, origInv, nil do
+                                        if rawget(item, "Name") == wn then
+                                            origWep = item
+                                            break
+                                        end
+                                    end
+                                end
+                                if not origWep and _datUtil.GetWeaponData then
+                                    pcall(function() origWep = _datUtil:GetWeaponData(dataObj, wn) end)
+                                end
+                                return curUA and curUA.buildPatchedWeaponData(origWep, wn) or origWep
+                            end)
+                        end
+                    end
+                end)
+
+                local _origGetWep = rawget(_datCtrl, "_ALSL_Orig_GetWeaponData") or _datCtrl.GetWeaponData
+                if type(_origGetWep) == "function" then
+                    rawset(_datCtrl, "_ALSL_Orig_GetWeaponData", _origGetWep)
+                    _datCtrl.GetWeaponData = function(self, wn)
+                        local d = _origGetWep(self, wn)
+                        local curUA = getgenv()._ALSL_UA
+                        return curUA and curUA.buildPatchedWeaponData(d, wn) or d
+                    end
+                end
+            end
+
+            -- ViewModelHook on ClientItem.new prototype
+            pcall(function()
+                if not _clientItem or rawget(_clientItem, "_ALSL_ProtoHooked") or not debug or not debug.getupvalues or not debug.getstack then return end
+                local newFn = rawget(_clientItem, "new")
+                if type(newFn) ~= "function" then return end
+                local upTbl, upKey, proto = nil, nil, nil
+                for _, uv in debug.getupvalues(newFn) do
+                    if type(uv) == "table" then
+                        for k, v in next, uv, nil do
+                            if type(v) == "table" and rawget(v, "CreateSpectatorSound") ~= nil then
+                                upTbl, upKey, proto = uv, k, v
+                                break
+                            end
+                        end
+                        if proto then break end
+                    end
+                end
+                if upTbl and upKey and proto then
+                    rawset(_clientItem, "_ALSL_ProtoHooked", true)
+                    upTbl[upKey] = {
+                        __index = function(_, k) return proto[k] end,
+                        __newindex = function(itemSelf, k, v)
+                            if k ~= "Info" then
+                                rawset(itemSelf, k, v)
+                                return
+                            end
+                            rawset(itemSelf, "Info", v)
+                            setmetatable(itemSelf, proto)
+                            pcall(function()
+                                local curUA = getgenv()._ALSL_UA
+                                if not (curUA and curUA.enabled) then return end
+                                local st = debug.getstack(2, 1)
+                                if type(st) ~= "table" then st = debug.getstack(2) end
+                                local arg1 = type(st) == "table" and (st[1] or st)
+                                local vmDataWrap = type(arg1) == "table" and rawget(arg1, "ViewModel")
+                                local cf = rawget(itemSelf, "ClientFighter")
+                                local plr = cf and rawget(cf, "Player")
+                                local wn = rawget(itemSelf, "Name")
+                                if plr == _lp and wn and vmDataWrap then
+                                    local dTbl = vmDataWrap[curUA.encKey("Data")]
+                                    if type(dTbl) == "table" and curUA.eq[wn] then
+                                        if not curUA.vmRestoreDatas[wn] then
+                                            curUA.vmRestoreDatas[wn] = table.clone(dTbl)
+                                        end
+                                        curUA.applyVmCosmetics(wn, dTbl, curUA.encKey, true)
+                                    end
+                                end
+                            end)
+                        end,
+                    }
+                end
+            end)
+
+            -- Hook ClientItem._CreateViewModel
+            if _clientItem and rawget(_clientItem, "_CreateViewModel") then
+                local _origCreateVM = rawget(_clientItem, "_ALSL_OrigCreateVM") or rawget(_clientItem, "_CreateViewModel")
+                rawset(_clientItem, "_ALSL_OrigCreateVM", _origCreateVM)
+                rawset(_clientItem, "_CreateViewModel", function(self, vmRef)
+                    local curUA = getgenv()._ALSL_UA
+                    local wn = self and rawget(self, "Name")
+                    local wp = self and self.ClientFighter and self.ClientFighter.Player
+                    if curUA then
+                        curUA.setBuildingWep((wp == _lp) and wn or nil)
+                        if curUA.enabled and wp == _lp and wn and curUA.eq[wn] and type(vmRef) == "table" then
+                            pcall(function()
+                                local dk = curUA.encKey("Data")
+                                local dTbl = vmRef[dk] or vmRef.Data
+                                local useEnc = vmRef[dk] ~= nil
+                                if type(dTbl) == "table" then
+                                    if not curUA.vmRestoreDatas[wn] then
+                                        curUA.vmRestoreDatas[wn] = table.clone(dTbl)
+                                    end
+                                    curUA.applyVmCosmetics(wn, dTbl, useEnc and curUA.encKey or nil, true)
+                                end
+                            end)
+                        end
+                    end
+                    local res = _origCreateVM(self, vmRef)
+                    if curUA then curUA.setBuildingWep(nil) end
+                    return res
+                end)
+            end
+
+            -- Fallback hook on ClientViewModel.new
+            if _clientViewModel and _clientViewModel.new then
+                local _origVmNew = rawget(_clientViewModel, "_ALSL_OrigVmNew") or _clientViewModel.new
+                rawset(_clientViewModel, "_ALSL_OrigVmNew", _origVmNew)
+                _clientViewModel.new = function(repData, cliItm)
+                    local curUA = getgenv()._ALSL_UA
+                    if curUA and curUA.enabled then
+                        pcall(function()
+                            local wp = cliItm and cliItm.ClientFighter and cliItm.ClientFighter.Player
+                            local wn = curUA.getBuildingWep() or (cliItm and cliItm.Name)
+                            if wp == _lp and wn and curUA.eq[wn] and type(repData) == "table" then
+                                local dk = curUA.encKey("Data")
+                                repData[dk] = repData[dk] or {}
+                                curUA.applyVmCosmetics(wn, repData[dk], curUA.encKey, false)
+                            end
+                        end)
+                    end
+                    return _origVmNew(repData, cliItm)
+                end
+            end
+
+            -- InvertedState hook on Equipment.EquipmentState
+            pcall(function()
+                local eqState = _equipment and rawget(_equipment, "EquipmentState")
+                if eqState and not rawget(eqState, "_ALSL_Hooked") then
+                    local mt = getmetatable(eqState)
+                    local idx = mt and rawget(mt, "__index")
+                    if mt and idx then
+                        rawset(eqState, "_ALSL_Hooked", true)
+                        rawset(eqState, "CosmeticInverted", nil)
+                        setmetatable(eqState, {
+                            __index = function(_, k)
+                                local curUA = getgenv()._ALSL_UA
+                                if k == "CosmeticInverted" and curUA and curUA.enabled then
+                                    local wn = rawget(eqState, "SelectedWeapon")
+                                    if wn then
+                                        local inv = curUA.eq[wn] and curUA.eq[wn].Wrap and curUA.eq[wn].Wrap.Inverted == true or false
+                                        curUA.setInverted(inv)
+                                        return inv
+                                    end
+                                end
+                                return rawget(idx, k)
+                            end,
+                            __newindex = function(t, k, v)
+                                local curUA = getgenv()._ALSL_UA
+                                if k ~= "CosmeticInverted" or v == nil then
+                                    rawset(t, k, v)
+                                    return
+                                end
+                                if curUA and curUA.enabled then
+                                    curUA.setInverted(v == true)
+                                    curUA.pushFromUI()
+                                else
+                                    rawset(t, k, v)
+                                end
+                            end,
+                        })
+                    end
+                end
+            end)
+
+            -- SlotBinder hook on CosmeticSlot.new upvalue 1
+            pcall(function()
+                if not _cosmeticSlot or rawget(_cosmeticSlot, "_ALSL_SlotHooked") or not debug or not debug.getupvalue or not debug.setupvalue or not debug.info then return end
+                local newFn = rawget(_cosmeticSlot, "new")
+                if type(newFn) ~= "function" then return end
+                local proto = debug.getupvalue(newFn, 1)
+                if type(proto) ~= "table" then return end
+                rawset(_cosmeticSlot, "_ALSL_SlotHooked", true)
+                debug.setupvalue(newFn, 1, {
+                    __index = function(slotSelf, k)
+                        if k ~= "Frame" then
+                            return rawget(proto, k)
+                        end
+                        local curUA = getgenv()._ALSL_UA
+                        if curUA and curUA.enabled then
+                            local src, callerFn = debug.info(2, "sf")
+                            if src ~= nil and callerFn ~= nil and src:match("Cosmetics$") ~= nil then
+                                local uvs = debug.getupvalues(callerFn)
+                                if type(uvs) == "table" and type(uvs[9]) == "boolean" then
+                                    debug.setupvalue(callerFn, 9, false)
+                                end
+                            end
+                        end
+                        return rawget(slotSelf, "Frame\0rahh")
+                    end,
+                    __newindex = function(slotSelf, k, v)
+                        if k ~= "Frame" then
+                            rawset(slotSelf, k, v)
+                            return
+                        end
+                        local src = debug.info(3, "s")
+                        if src ~= nil and src:match("Cosmetics$") ~= nil and not rawget(slotSelf, "IsLocked") then
+                            local btn = typeof(v) == "Instance" and v:FindFirstChild("Button")
+                            if btn and btn:IsA("GuiButton") then
+                                btn.MouseButton1Click:Connect(function()
+                                    local curUA = getgenv()._ALSL_UA
+                                    if curUA and curUA.enabled then
+                                        curUA.pushFromUI()
+                                    end
+                                end)
+                            end
+                        end
+                        rawset(slotSelf, "Frame\0rahh", v)
+                    end,
+                })
+            end)
+
+            -- Favorited button hook
+            pcall(function()
+                local opts = _equipment and _equipment.Interface and _equipment.Interface.Customize and _equipment.Interface.Customize.Options
+                local container = opts and rawget(opts, "Container")
+                if container then
+                    task.spawn(function()
+                        local favFrame = container:WaitForChild("Favorited", 15)
+                        local favBtn = favFrame and favFrame:WaitForChild("Container", 5) and favFrame.Container:WaitForChild("Button", 5)
+                        if favBtn and not favBtn:GetAttribute("_ALSL_FavHooked") then
+                            favBtn:SetAttribute("_ALSL_FavHooked", true)
+                            favBtn.MouseButton1Click:Connect(function()
+                                local curUA = getgenv()._ALSL_UA
+                                if not (curUA and curUA.enabled) then return end
+                                local eqState = _equipment and rawget(_equipment, "EquipmentState")
+                                local wn = eqState and rawget(eqState, "SelectedWeapon")
+                                local ct = eqState and rawget(eqState, "CustomizingType")
+                                local cn = eqState and rawget(eqState, "SelectedCosmetic")
+                                curUA.toggleFavFromUI(wn, ct, cn)
+                            end)
+                        end
+                    end)
+                end
+            end)
+
+            -- Namecall hook
+            _registerNamecallHook()
+
+            -- FinisherCloneCache & FinisherHook
+            pcall(function()
+                local _finFolder = _mods and _mods:FindFirstChild("Finishers")
+                if not (_clientEntity and _finFolder) then return end
+                local _repFromServer = rawget(_clientEntity, "ReplicateFromServer")
+                local _origPlayFinisher = rawget(_clientEntity, "_ALSL_OrigPlayFinisher") or rawget(_clientEntity, "_PlayFinisher")
+                if type(_repFromServer) ~= "function" or type(_origPlayFinisher) ~= "function" then return end
+                rawset(_clientEntity, "_ALSL_OrigPlayFinisher", _origPlayFinisher)
+
+                local _stripClasses = {
+                    LocalScript = true, Script = true, ModuleScript = true,
+                    BillboardGui = true, SurfaceGui = true, Beam = true,
+                    Trail = true, Fire = true, Sparkles = true,
+                    ForceField = true, Smoke = true, Light = true, IKControl = true,
+                }
+                local _r15Parts = {
+                    "HumanoidRootPart", "Humanoid", "Head", "UpperTorso", "LowerTorso",
+                    "LeftFoot", "LeftLowerLeg", "LeftUpperLeg", "RightFoot", "RightLowerLeg", "RightUpperLeg",
+                    "LeftHand", "LeftLowerArm", "LeftUpperArm", "RightHand", "RightLowerArm", "RightUpperArm",
+                }
+
+                local function _rawClone(model)
+                    if not model then return nil end
+                    local arch = model.Archivable
+                    model.Archivable = true
+                    local ok, c = pcall(model.Clone, model)
+                    model.Archivable = arch
+                    return ok and c or nil
+                end
+
+                local function _cleanClone(model)
+                    local c = _rawClone(model)
+                    if not c then return nil end
+                    for _, d in ipairs(c:GetDescendants()) do
+                        if _stripClasses[d.ClassName] then
+                            d:Destroy()
+                        elseif d:IsA("BasePart") then
+                            d.Anchored = false
+                            if d.Transparency < 1 then
+                                d.Transparency = 0
+                            end
+                        elseif d:IsA("ParticleEmitter") then
+                            d:Clear()
+                            d:Destroy()
+                        end
+                    end
+                    for _, tag in ipairs(_cs:GetTags(c)) do
+                        _cs:RemoveTag(c, tag)
+                    end
+                    return c
+                end
+
+                local _cloneByPlayer = {}
+                local function _hasAnyFinisherEquipped()
+                    local curUA = getgenv()._ALSL_UA
+                    if not curUA then return false end
+                    for _, slots in pairs(curUA.eq) do
+                        if type(slots) == "table" and slots.Finisher ~= nil then
+                            return true
+                        end
+                    end
+                    return false
+                end
+
+                local function _cachePlayerCharacter(plr, char)
+                    local curUA = getgenv()._ALSL_UA
+                    if not (curUA and curUA.enabled) then return end
+                    if not plr or plr == _lp or not char then return end
+                    if not _hasAnyFinisherEquipped() then return end
+                    if not isEnemy(plr, true) then return end
+                    task.spawn(function()
+                        for _, pName in ipairs(_r15Parts) do
+                            if not char:WaitForChild(pName, 10) then return end
+                        end
+                        if plr.Character ~= char then return end
+                        if _cloneByPlayer[plr] then
+                            pcall(function() _cloneByPlayer[plr]:Destroy() end)
+                        end
+                        _cloneByPlayer[plr] = _cleanClone(char)
+                    end)
+                end
+
+                for _, plr in ipairs(_plrs:GetPlayers()) do
+                    if plr ~= _lp then
+                        _conns[#_conns + 1] = plr.CharacterAdded:Connect(function(ch) _cachePlayerCharacter(plr, ch) end)
+                        _conns[#_conns + 1] = plr.CharacterRemoving:Connect(function()
+                            if _cloneByPlayer[plr] then
+                                pcall(function() _cloneByPlayer[plr]:Destroy() end)
+                                _cloneByPlayer[plr] = nil
+                            end
+                        end)
+                        if plr.Character then _cachePlayerCharacter(plr, plr.Character) end
+                    end
+                end
+                _conns[#_conns + 1] = _plrs.PlayerAdded:Connect(function(plr)
+                    if plr ~= _lp then
+                        _conns[#_conns + 1] = plr.CharacterAdded:Connect(function(ch) _cachePlayerCharacter(plr, ch) end)
+                        _conns[#_conns + 1] = plr.CharacterRemoving:Connect(function()
+                            if _cloneByPlayer[plr] then
+                                pcall(function() _cloneByPlayer[plr]:Destroy() end)
+                                _cloneByPlayer[plr] = nil
+                            end
+                        end)
+                    end
+                end)
+                _conns[#_conns + 1] = _plrs.PlayerRemoving:Connect(function(plr)
+                    if _cloneByPlayer[plr] then
+                        pcall(function() _cloneByPlayer[plr]:Destroy() end)
+                        _cloneByPlayer[plr] = nil
+                    end
+                end)
+
+                local function _acquireClone(model)
+                    local plr = _plrs:GetPlayerFromCharacter(model)
+                    if plr and _cloneByPlayer[plr] then
+                        local c = _cloneByPlayer[plr]
+                        _cloneByPlayer[plr] = nil
+                        return c
+                    end
+                    return _cleanClone(model)
+                end
+
+                local function _hideVictim(m)
+                    for _, d in ipairs(m:GetDescendants()) do
+                        if d:IsA("BasePart") then
+                            d.Transparency = 1
+                        elseif d:IsA("Decal") then
+                            d:Destroy()
+                        elseif d:IsA("BillboardGui") then
+                            d.Enabled = false
+                        end
+                    end
+                end
+
+                local function _runFinisher(clone, origModel, finMod, arg4, arg5, arg6, entSelf)
+                    local hum = clone:FindFirstChildOfClass("Humanoid")
+                    local hrp = clone:FindFirstChild("HumanoidRootPart")
+                    if not hum or not hrp then clone:Destroy() return end
+                    hrp.AssemblyLinearVelocity = Vector3.zero
+                    hum.Health = 0
+                    local parts = {}
+                    for _, c in ipairs(clone:GetChildren()) do
+                        if c:IsA("BasePart") then
+                            c.CollisionGroup = "Players"
+                            table.insert(parts, c)
+                        end
+                    end
+                    for i = 1, #parts do
+                        for j = i + 1, #parts do
+                            local nc = Instance.new("NoCollisionConstraint")
+                            nc.Part0 = parts[i]
+                            nc.Part1 = parts[j]
+                            nc.Parent = parts[i]
+                        end
+                    end
+                    clone:PivotTo(origModel:GetPivot())
+                    clone.Parent = origModel.Parent
+                    coroutine.wrap(function()
+                        local oldId = _getid()
+                        _setid(2)
+                        local curFin = rawget(entSelf, "_current_finisher")
+                        if curFin ~= nil then
+                            coroutine.wrap(curFin.Destroy)(curFin)
+                        end
+                        local finObj = coroutine.wrap(rawget(finMod, "new"))(hum, arg4, arg5)
+                        rawset(entSelf, "_current_finisher", finObj)
+                        finObj:SetSerial(arg6)
+                        origModel.Destroying:Once(function()
+                            if clone.Parent ~= nil then clone:Destroy() end
+                        end)
+                        task.spawn(pcall, finObj.PlayServer, finObj)
+                        task.spawn(pcall, finObj.PlayClient, finObj)
+                        _restoreId(oldId)
+                    end)()
+                end
+
+                local _hookedFinisher = function(entSelf, arg3, arg4, arg5, arg6)
+                    local function _fallback()
+                        return coroutine.wrap(_origPlayFinisher)(entSelf, arg3, arg4, arg5, arg6)
+                    end
+                    local curUA = getgenv()._ALSL_UA
+                    if curUA and curUA.enabled and arg5 == _lp then
+                        local wn = curUA.lastWep
+                        local f = curUA.getLocalFighter()
+                        if f then
+                            local eqItm = rawget(f, "EquippedItem")
+                            if eqItm and rawget(eqItm, "Name") then
+                                wn = rawget(eqItm, "Name")
+                            end
+                        end
+                        local finData = wn and curUA.eq[wn] and curUA.eq[wn].Finisher
+                        local finName = finData and finData.Name
+                        if not finName or finName == _noneCosmetic then return _fallback() end
+                        local finScript = _finFolder:FindFirstChild(finName)
+                        if not finScript then return _fallback() end
+                        local model = rawget(entSelf, "Model")
+                        if not model then return _fallback() end
+                        local clone = _acquireClone(model)
+                        if not clone then return _fallback() end
+                        local ok, finMod = pcall(_uaRequire, finScript)
+                        if ok and type(finMod) == "table" then
+                            _hideVictim(model)
+                            _runFinisher(clone, model, finMod, arg4, arg5, arg6, entSelf)
+                            return
+                        else
+                            clone:Destroy()
+                        end
+                    end
+                    return _fallback()
+                end
+
+                if debug and debug.getconstants and debug.setconstant then
+                    for idx, cst in debug.getconstants(_repFromServer) do
+                        if cst == "_PlayFinisher" then
+                            debug.setconstant(_repFromServer, idx, "_PlayFinisher\0hello")
+                            break
+                        end
+                    end
+                end
+                rawset(_clientEntity, "_PlayFinisher\0hello", _hookedFinisher)
+                rawset(_clientEntity, "_PlayFinisher", _hookedFinisher)
+            end)
+
+            _uaInitialized = true
+            _uaInitializing = false
+
+            if _pendingConfigState then
+                _applyDecodedState(_pendingConfigState)
+            end
+            if ua.enabled then
+                _refreshAllUnlockAll()
+            end
+            if onReady then onReady() end
+        end)
+    end
+
+    local function setUnlockAllEnabled(v)
+        v = not not v
+        getgenv().UnlockAllEnabled = v
+        ua.enabled = v
+        if v then
+            _initUnlockAll(function()
+                if ua.enabled then
+                    _refreshAllUnlockAll()
+                end
+            end)
+        else
+            if _uaInitialized then
+                _refreshAllUnlockAll()
+            end
+        end
+    end
+
+    createBindFeature(
+        UnlockAllBox,
+        "UA",
+        "Unlock All",
+        function() return ua.enabled end,
+        setUnlockAllEnabled
+    )
+
+    _cfgItems["UnlockAll_State"] = {
+        kind = "table",
+        get = function()
+            return _stripForSave()
+        end,
+        set = function(val)
+            _applyDecodedState(val)
+        end,
+    }
+
+    _uaCleanup = function()
+        getgenv().UnlockAllEnabled = false
+        ua.enabled = false
+        if _uaInitialized then
+            _refreshAllUnlockAll()
+        end
+    end
+end
+
 -- ========== FLY & NOCLIP (MOVEMENT) ==========
 local _movCleanup = nil
 do
@@ -3230,6 +4487,9 @@ getgenv()._AimLockSL_Cleanup = function()
     end
     if _movCleanup then
         _movCleanup()
+    end
+    if _uaCleanup then
+        _uaCleanup()
     end
     espSettings.MasterEnabled = false
     teamEspSettings.Enabled = false
