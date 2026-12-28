@@ -34,6 +34,22 @@ do
     getgenv()._ALSL_BatchDepSync = true
 
     local src = getgenv()._ALSL_StarlightPatchedSrc_v6
+    local PATCHED_CACHE = "AimLock_Starlight/starlight_patched_cache.lua"
+
+    -- 高速化: パッチ済みソースをファイルにもキャッシュして、2回目以降の起動を速くする
+    if type(src) ~= "string" or #src < 1000 then
+        if type(isfile) == "function" and type(readfile) == "function" then
+            local okP, exP = pcall(isfile, PATCHED_CACHE)
+            if okP and exP then
+                local okR, cachedPatched = pcall(readfile, PATCHED_CACHE)
+                if okR and type(cachedPatched) == "string" and #cachedPatched > 10000 then
+                    src = cachedPatched
+                    getgenv()._ALSL_StarlightPatchedSrc_v6 = src
+                end
+            end
+        end
+    end
+
     if type(src) ~= "string" or #src < 1000 then
         local rawSrc = getgenv()._ALSL_StarlightSrc
         local cachePath = "AimLock_Starlight/starlight_src_cache.lua"
@@ -141,6 +157,16 @@ do
             "local function Unhide%(Interface%)",
             "local function Unhide(Interface) if Interface.ClassName == 'ScreenGui' then Interface.Enabled = true else Interface.Visible = true end Starlight.Minimized = false do return end"
         )
+
+        -- パッチ済みソースをファイルに保存(次回起動時はここから読むので、gsubの嵐を再実行しなくて済む)
+        if type(writefile) == "function" then
+            pcall(function()
+                if type(isfolder) == "function" and type(makefolder) == "function" and not isfolder("AimLock_Starlight") then
+                    makefolder("AimLock_Starlight")
+                end
+                writefile(PATCHED_CACHE, src)
+            end)
+        end
         getgenv()._ALSL_StarlightPatchedSrc_v6 = src
     end
 
@@ -3017,7 +3043,7 @@ do
             if not cameraControllerCache then
                 pcall(function()
                     local ps = lp:FindFirstChild("PlayerScripts")
-                    local ctrl = ps and ps:FindFirstChild("Controllers")
+                    local ctrl = ps and ctrl:FindFirstChild("Controllers")
                     local cc = ctrl and ctrl:FindFirstChild("CameraController")
                     if cc then cameraControllerCache = require(cc) end
                 end)
