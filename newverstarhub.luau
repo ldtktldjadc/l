@@ -21,35 +21,42 @@ local lp = Players.LocalPlayer or Players.PlayerAdded:Wait()
 -- ========== LOAD STARLIGHT ==========
 local Starlight = nil
 do
-    local _origCloneRef = cloneref
-    local function _safeCloneRef(obj)
-        if typeof(obj) == "Instance" and type(_origCloneRef) == "function" then
-            return _origCloneRef(obj)
+    local _t0 = os.clock()
+    local _tPrev = _t0
+    local _prof = {}
+    local function _mark(tag)
+        local now = os.clock()
+        _prof[#_prof + 1] = string.format("%s=%.3fs (total=%.3fs)", tag, now - _tPrev, now - _t0)
+        _tPrev = now
+    end
+    getgenv()._ALSL_Mark = _mark
+    getgenv()._ALSL_DumpProf = function()
+        if type(writefile) == "function" then
+            pcall(function()
+                if type(isfolder) == "function" and type(makefolder) == "function" and not isfolder("AimLock_Starlight") then
+                    makefolder("AimLock_Starlight")
+                end
+                writefile("AimLock_Starlight/startup_time.txt", table.concat(_prof, "\n"))
+            end)
         end
-        return obj
     end
 
     getgenv()._ALSL_DeferEnable = true
     getgenv()._ALSL_FastUI = true
     getgenv()._ALSL_BatchDepSync = true
 
-    local src = getgenv()._ALSL_StarlightPatchedSrc_v6
-    local PATCHED_CACHE = "AimLock_Starlight/starlight_patched_cache.lua"
-
-    -- 高速化: パッチ済みソースをファイルにもキャッシュして、2回目以降の起動を速くする
-    if type(src) ~= "string" or #src < 1000 then
-        if type(isfile) == "function" and type(readfile) == "function" then
-            local okP, exP = pcall(isfile, PATCHED_CACHE)
-            if okP and exP then
-                local okR, cachedPatched = pcall(readfile, PATCHED_CACHE)
-                if okR and type(cachedPatched) == "string" and #cachedPatched > 10000 then
-                    src = cachedPatched
-                    getgenv()._ALSL_StarlightPatchedSrc_v6 = src
-                end
+    local patchedCachePath = "AimLock_Starlight/starlight_patched_v8.lua"
+    local src = getgenv()._ALSL_StarlightPatchedSrc_v8
+    if (type(src) ~= "string" or #src < 1000) and type(isfile) == "function" and type(readfile) == "function" then
+        local okF, ex = pcall(isfile, patchedCachePath)
+        if okF and ex then
+            local okR, cached = pcall(readfile, patchedCachePath)
+            if okR and type(cached) == "string" and #cached > 10000 then
+                src = cached
+                getgenv()._ALSL_StarlightPatchedSrc_v8 = src
             end
         end
     end
-
     if type(src) ~= "string" or #src < 1000 then
         local rawSrc = getgenv()._ALSL_StarlightSrc
         local cachePath = "AimLock_Starlight/starlight_src_cache.lua"
@@ -87,8 +94,40 @@ do
             'local Tween = {}[%s\r\n]*setmetatable%(Tween, {.-}%s*%)',
             'local Tween = {} setmetatable(Tween, { __call = function(self, object, goal, callback, tweenin) if getgenv()._ALSL_FastUI then for k, v in pairs(goal) do object[k] = v end if callback then callback() end return end local tween = TweenService:Create(object, tweenin or Tween.Info(), goal) if callback then tween.Completed:Connect(callback) end tween:Play() end })'
         )
-        src = src:gsub("until buildAttempts >= 2", "until true")
+        src = src:gsub(
+            'local StarlightUI: ScreenGui = isStudio and script%.Parent:WaitForChild%("Starlight V2"%)[%s\r\n]*or game:GetObjects%("rbxassetid://" %.%. modelId%)%[1%]',
+            'local StarlightUI = isStudio and script.Parent:WaitForChild("Starlight V2") or (function() local tpl = getgenv()._ALSL_StarlightModelTpl; if typeof(tpl) == "Instance" then local okC, cl = pcall(tpl.Clone, tpl); if okC and cl then return cl end end; local obj = game:GetObjects("rbxassetid://" .. modelId)[1]; if typeof(obj) == "Instance" then local okT, t = pcall(obj.Clone, obj); if okT and t then getgenv()._ALSL_StarlightModelTpl = t end end; return obj end)()'
+        )
+        src = src:gsub("repeat[%s\r\n]*if[%s\r\n]*StarlightUI%.Resources:FindFirstChild%(\"Build\"%).-until buildAttempts >= 2", "correctBuild = true")
         src = src:gsub("StarlightUI%.Enabled = true", "StarlightUI.Enabled = not getgenv()._ALSL_DeferEnable")
+        src = src:gsub(
+            "function Starlight:Destroy%(%)[%s\r\n]*task%.wait%(%)[%s\r\n]*StarlightUI:Destroy%(%)[%s\r\n]*end",
+            "function Starlight:Destroy() pcall(function() StarlightUI:Destroy() end) end"
+        )
+        src = src:gsub(
+            "if Starlight%.Window then[%s\r\n]*for _, tabSection in pairs%(Starlight%.Window%.TabSections%) do[%s\r\n]*tabSection:Destroy%(%)[%s\r\n]*end[%s\r\n]*end",
+            ""
+        )
+        src = src:gsub(
+            "function Starlight%.FileSystem:BuildFolderTree%(FileSettings%)",
+            "function Starlight.FileSystem:BuildFolderTree(FileSettings) if true then return end"
+        )
+        src = src:gsub(
+            'Instances = {[%s\r\n]*Style1 = GroupboxTemplateInstance%["Button_TEMPLATE_Style1"%]:Clone%(%),[%s\r\n]*Style2 = GroupboxTemplateInstance%["Button_TEMPLATE_Style2"%]:Clone%(%),[%s\r\n]*}',
+            'Instances = (Element.Values.Style == 2) and { Style2 = GroupboxTemplateInstance["Button_TEMPLATE_Style2"]:Clone() } or { Style1 = GroupboxTemplateInstance["Button_TEMPLATE_Style1"]:Clone(), Style2 = GroupboxTemplateInstance["Button_TEMPLATE_Style2"]:Clone() }'
+        )
+        src = src:gsub(
+            'Instances = {[%s\r\n]*Style1 = GroupboxTemplateInstance%["Checkbox_TEMPLATE_Disabled"%]:Clone%(%),[%s\r\n]*Style2 = GroupboxTemplateInstance%["Switch_TEMPLATE_Disabled"%]:Clone%(%),[%s\r\n]*}',
+            'Instances = (Element.Values.Style == 2) and { Style2 = GroupboxTemplateInstance["Switch_TEMPLATE_Disabled"]:Clone() } or { Style1 = GroupboxTemplateInstance["Checkbox_TEMPLATE_Disabled"]:Clone(), Style2 = GroupboxTemplateInstance["Switch_TEMPLATE_Disabled"]:Clone() }'
+        )
+        src = src:gsub(
+            'Tween%(Instances%.Style1%.Checkbox, { BackgroundTransparency = 0 }%)[%s\r\n]*Tween%(Instances%.Style1%.Checkbox%.Icon, { ImageTransparency = 0 }%)',
+            'if Instances.Style1 then Tween(Instances.Style1.Checkbox, { BackgroundTransparency = 0 }) Tween(Instances.Style1.Checkbox.Icon, { ImageTransparency = 0 }) end'
+        )
+        src = src:gsub(
+            'Tween%(Instances%.Style1%.Checkbox, { BackgroundTransparency = 0%.9 }%)[%s\r\n]*Tween%(Instances%.Style1%.Checkbox%.Icon, { ImageTransparency = 1 }%)',
+            'if Instances.Style1 then Tween(Instances.Style1.Checkbox, { BackgroundTransparency = 0.9 }) Tween(Instances.Style1.Checkbox.Icon, { ImageTransparency = 1 }) end'
+        )
         src = src:gsub(
             "local function AddToolTip%(InfoStr, HoverInstance%)",
             'local function AddToolTip(InfoStr, HoverInstance) if true then return { Set = function() end, Destroy = function() end } end'
@@ -157,27 +196,32 @@ do
             "local function Unhide%(Interface%)",
             "local function Unhide(Interface) if Interface.ClassName == 'ScreenGui' then Interface.Enabled = true else Interface.Visible = true end Starlight.Minimized = false do return end"
         )
-
-        -- パッチ済みソースをファイルに保存(次回起動時はここから読むので、gsubの嵐を再実行しなくて済む)
+        local _slHeader = [[
+local _al_cr = cloneref
+local cloneref = function(o) if typeof(o) == "Instance" and type(_al_cr) == "function" then return _al_cr(o) end return o end
+local print, warn = function() end, function() end
+local pairs, ipairs, next, pcall, typeof, type, tostring, tonumber, select, unpack, setmetatable, getmetatable = pairs, ipairs, next, pcall, typeof, type, tostring, tonumber, select, unpack, setmetatable, getmetatable
+local math, string, table, task = math, string, table, task
+local Instance, UDim2, UDim, Vector2, Vector3, Color3, ColorSequence, ColorSequenceKeypoint, TweenInfo, Enum, Font = Instance, UDim2, UDim, Vector2, Vector3, Color3, ColorSequence, ColorSequenceKeypoint, TweenInfo, Enum, Font
+]]
+        src = _slHeader .. src
+        getgenv()._ALSL_StarlightPatchedSrc_v8 = src
         if type(writefile) == "function" then
             pcall(function()
                 if type(isfolder) == "function" and type(makefolder) == "function" and not isfolder("AimLock_Starlight") then
                     makefolder("AimLock_Starlight")
                 end
-                writefile(PATCHED_CACHE, src)
+                writefile(patchedCachePath, src)
             end)
         end
-        getgenv()._ALSL_StarlightPatchedSrc_v6 = src
     end
+    _mark("sl_src")
 
-    local _noop = function() end
-    local fn, err = loadstring(src)
+    local fn = loadstring(src)
+    _mark("sl_compile")
     if not fn then return end
-    if type(setfenv) == "function" then
-        local origEnv = (type(getfenv) == "function" and getfenv(fn)) or getgenv()
-        pcall(setfenv, fn, setmetatable({ cloneref = _safeCloneRef, print = _noop, warn = _noop }, { __index = origEnv, __newindex = origEnv }))
-    end
     local okSL, resSL = pcall(fn)
+    _mark("sl_exec_getobjects")
     if not okSL then return end
     Starlight = resSL
 end
@@ -1692,6 +1736,65 @@ local function _hexToColor(hex)
     return nil
 end
 
+local function _fastSetToggle(obj, b)
+    local inst = obj and obj.Instance
+    local sw = inst and inst:FindFirstChild("Switch")
+    if not sw then return false end
+    if obj.Values then obj.Values.CurrentValue = b end
+    local theme = Starlight and Starlight.CurrentTheme
+    local fg = theme and theme.Foregrounds
+    local activeCol = (fg and fg.Active) or Color3.fromRGB(255, 255, 255)
+    local medCol = (fg and fg.Medium) or Color3.fromRGB(165, 165, 165)
+    local knob = sw:FindFirstChild("Knob")
+    local stroke = sw:FindFirstChild("UIStroke")
+    local acc = sw:FindFirstChild("Accent")
+    local sAcc = stroke and stroke:FindFirstChild("Accent")
+    local dsh = sw:FindFirstChild("DropShadowHolder")
+    local ds = dsh and dsh:FindFirstChild("DropShadow")
+    if b then
+        sw.BackgroundTransparency = 0
+        sw.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+        if knob then
+            knob.Position = UDim2.new(0, 20, 0.5, 0)
+            knob.BackgroundColor3 = activeCol
+            knob.BackgroundTransparency = 0
+        end
+        if stroke then stroke.Color = Color3.fromRGB(255, 255, 255) end
+        if ds then ds.ImageTransparency = 0 end
+        if acc then acc.Enabled = true end
+        if sAcc then sAcc.Enabled = true end
+    else
+        sw.BackgroundTransparency = 1
+        sw.BackgroundColor3 = medCol
+        if knob then
+            knob.Position = UDim2.new(0, 0, 0.5, 0)
+            knob.BackgroundColor3 = medCol
+            knob.BackgroundTransparency = 0.5
+        end
+        if stroke then stroke.Color = medCol end
+        if ds then ds.ImageTransparency = 1 end
+        if acc then acc.Enabled = false end
+        if sAcc then sAcc.Enabled = false end
+    end
+    return true
+end
+
+local function _fastSetSlider(obj, n, minV, maxV)
+    local inst = obj and obj.Instance
+    if not inst then return false end
+    local bd = inst:FindFirstChild("PART_Backdrop")
+    local prog = bd and bd:FindFirstChild("PART_Progress")
+    local valHolder = inst:FindFirstChild("Value")
+    local inp = valHolder and valHolder:FindFirstChild("input")
+    if not (prog and inp) then return false end
+    if obj.Values then obj.Values.CurrentValue = n end
+    local span = maxV - minV
+    local pct = (span > 0) and math.clamp((n - minV) / span, 0, 1) or 0
+    prog.Size = UDim2.new(pct, 0, 1, 0)
+    inp.Text = tostring(n)
+    return true
+end
+
 local function mkToggle(box, name, idx, defVal, onChange)
     local val = not not defVal
     local suppress = false
@@ -1713,9 +1816,11 @@ local function mkToggle(box, name, idx, defVal, onChange)
             if b == val then return end
             val = b
             onChange(val)
-            if obj and obj.Set then
+            if obj then
                 suppress = true
-                pcall(function() obj:Set({ CurrentValue = val }) end)
+                if not _fastSetToggle(obj, val) and obj.Set then
+                    pcall(function() obj:Set({ CurrentValue = val }) end)
+                end
                 suppress = false
             end
         end,
@@ -1749,9 +1854,11 @@ local function mkSlider(box, name, idx, minV, maxV, inc, defVal, onChange)
             if math.abs(n - val) < 1e-6 then return end
             val = n
             onChange(val)
-            if obj and obj.Set then
+            if obj then
                 suppress = true
-                pcall(function() obj:Set({ CurrentValue = n }) end)
+                if not _fastSetSlider(obj, n, minV, maxV) and obj.Set then
+                    pcall(function() obj:Set({ CurrentValue = n }) end)
+                end
                 suppress = false
             end
         end,
@@ -2095,9 +2202,11 @@ local function createBindFeature(box, prefix, labelText, getState, setState)
         state = not not state
         if getState() == state then return end
         setState(state)
-        if toggleObj and toggleObj.Set then
+        if toggleObj then
             suppressCb = true
-            pcall(function() toggleObj:Set({ CurrentValue = state }) end)
+            if not _fastSetToggle(toggleObj, state) and toggleObj.Set then
+                pcall(function() toggleObj:Set({ CurrentValue = state }) end)
+            end
             suppressCb = false
         end
         depGroup.sync()
@@ -2178,8 +2287,10 @@ local function createBindFeature(box, prefix, labelText, getState, setState)
             if (entry.mode == "Hold") == isHold then return end
             entry.mode = isHold and "Hold" or "Toggle"
             entry.held = false
-            if holdObj and holdObj.Set then
-                pcall(function() holdObj:Set({ CurrentValue = isHold }) end)
+            if holdObj then
+                if not _fastSetToggle(holdObj, isHold) and holdObj.Set then
+                    pcall(function() holdObj:Set({ CurrentValue = isHold }) end)
+                end
             end
             if entry.mode == "Hold" and entry.key ~= "None" then
                 entry.applyState(false)
@@ -2669,6 +2780,7 @@ do
 end
 
 -- ========== ESP UI (NewModpack) ==========
+task.wait()
 do
     espDep     = makeDepGroup(function() return espSettings.MasterEnabled end)
     espFillDep = makeDepGroup(function() return espSettings.MasterEnabled and espSettings.BoxFill end)
@@ -2810,6 +2922,7 @@ do
 end
 
 -- ========== GUN MODS & AUTO WEPON (MISC) ==========
+task.wait()
 local _gmRestoreWeaponStats = nil
 local _awDisable = nil
 do
@@ -2825,14 +2938,17 @@ do
     }
 
     local originalEquipCooldowns = {}
+    local _lastEquipFasterApplied = nil
     local function UpdateWeaponMods()
+        local isEnabled = not not (getgenv().RageSettings and getgenv().RageSettings.Enabled and getgenv().RageSettings.EquipFaster)
+        if isEnabled == _lastEquipFasterApplied then return end
+        _lastEquipFasterApplied = isEnabled
         pcall(function()
             local itemModule = ReplicatedStorage:FindFirstChild("Modules") and ReplicatedStorage.Modules:FindFirstChild("ItemLibrary")
             if not itemModule then return end
             local itemLib = require(itemModule)
             if not (itemLib and itemLib.Items) then return end
 
-            local isEnabled = getgenv().RageSettings and getgenv().RageSettings.Enabled and getgenv().RageSettings.EquipFaster
             for name, item in pairs(itemLib.Items) do
                 if type(item) == "table" and item.EquipCooldown ~= nil then
                     if not originalEquipCooldowns[name] then
@@ -3043,7 +3159,7 @@ do
             if not cameraControllerCache then
                 pcall(function()
                     local ps = lp:FindFirstChild("PlayerScripts")
-                    local ctrl = ps and ctrl:FindFirstChild("Controllers")
+                    local ctrl = ps and ps:FindFirstChild("Controllers")
                     local cc = ctrl and ctrl:FindFirstChild("CameraController")
                     if cc then cameraControllerCache = require(cc) end
                 end)
@@ -3334,8 +3450,9 @@ do
 end
 
 -- ========== UNLOCK ALL (MISC) ==========
+task.wait()
 local _uaCleanup = nil
-do
+;(function()
     local _cloneref = cloneref or function(x) return x end
     local _getid = getthreadidentity or getidentity or function() return 8 end
     local _rawsetid = setthreadidentity or set_thread_identity or setidentity or function() end
@@ -3728,7 +3845,7 @@ do
 
     local _uaRefreshQueued = false
     local _uaPendingExtra = {}
-    local _uaLastEnabledForInv = nil
+    local _uaDirtyWhenClosed = false
     local function _refreshAllUnlockAll(extraWeapons)
         if not _uaInitialized then return end
         if type(extraWeapons) == "table" then
@@ -3743,32 +3860,29 @@ do
             if not _uaInitialized then return end
             local batchExtra = _uaPendingExtra
             _uaPendingExtra = {}
-            if _uaLastEnabledForInv ~= ua.enabled then
-                _uaLastEnabledForInv = ua.enabled
-                _triggerDataChanged("CosmeticInventory")
-                _cosmeticsSelectionScene()
-            end
-            _triggerDataChanged("FavoritedCosmetics")
-            _triggerDataChanged("WeaponInventory")
-            _triggerDataChanged("WeaponData")
-            _equipmentScene()
-            local seen = {}
-            for wn in pairs(batchExtra) do
-                if not seen[wn] then
-                    seen[wn] = true
-                    _reloadViewModel(wn)
+            local eqOpen = _equipment and rawget(_equipment, "IsOpen") == true
+            if eqOpen then
+                _uaDirtyWhenClosed = false
+                if type(_equipment.IsCustomizing) == "function" then
+                    local okC, isCust = pcall(_equipment.IsCustomizing, _equipment)
+                    if okC and isCust then
+                        _cosmeticsSelectionScene()
+                    end
                 end
+                _equipmentScene()
+            else
+                _uaDirtyWhenClosed = true
             end
-            for wn in pairs(_eq) do
-                if not seen[wn] then
-                    seen[wn] = true
-                    _reloadViewModel(wn)
-                end
-            end
-            for wn in pairs(_vmRestoreDatas) do
-                if not seen[wn] then
-                    seen[wn] = true
-                    _reloadViewModel(wn)
+            local f = _getLocalFighter()
+            local items = f and rawget(f, "Items")
+            if type(items) == "table" then
+                local seen = {}
+                for _, itm in pairs(items) do
+                    local wn = rawget(itm, "Name")
+                    if wn and not seen[wn] and (batchExtra[wn] or _eq[wn] or _vmRestoreDatas[wn]) then
+                        seen[wn] = true
+                        _reloadViewModel(wn)
+                    end
                 end
             end
         end)
@@ -4408,21 +4522,35 @@ do
                     end)
                 end
 
-                for _, plr in ipairs(_plrs:GetPlayers()) do
-                    if plr ~= _lp then
-                        _conns[#_conns + 1] = plr.CharacterAdded:Connect(function(ch) _cachePlayerCharacter(plr, ch) end)
-                        _conns[#_conns + 1] = plr.CharacterRemoving:Connect(function()
-                            if _cloneByPlayer[plr] then
-                                pcall(function() _cloneByPlayer[plr]:Destroy() end)
-                                _cloneByPlayer[plr] = nil
+                -- Equipment.Opened lazy refresh when changes happened while closed
+                pcall(function()
+                    if _equipment and rawget(_equipment, "Opened") then
+                        _conns[#_conns + 1] = rawget(_equipment, "Opened"):Connect(function()
+                            if _uaDirtyWhenClosed then
+                                _uaDirtyWhenClosed = false
+                                _equipmentScene()
                             end
                         end)
-                        if plr.Character then
-                            _cachePlayerCharacter(plr, plr.Character)
-                            task.wait()
+                    end
+                end)
+
+                task.delay(2, function()
+                    for _, plr in ipairs(_plrs:GetPlayers()) do
+                        if plr ~= _lp then
+                            _conns[#_conns + 1] = plr.CharacterAdded:Connect(function(ch) _cachePlayerCharacter(plr, ch) end)
+                            _conns[#_conns + 1] = plr.CharacterRemoving:Connect(function()
+                                if _cloneByPlayer[plr] then
+                                    pcall(function() _cloneByPlayer[plr]:Destroy() end)
+                                    _cloneByPlayer[plr] = nil
+                                end
+                            end)
+                            if plr.Character then
+                                _cachePlayerCharacter(plr, plr.Character)
+                                task.wait(0.05)
+                            end
                         end
                     end
-                end
+                end)
                 _conns[#_conns + 1] = _plrs.PlayerAdded:Connect(function(plr)
                     if plr ~= _lp then
                         _conns[#_conns + 1] = plr.CharacterAdded:Connect(function(ch) _cachePlayerCharacter(plr, ch) end)
@@ -4601,9 +4729,10 @@ do
             _refreshAllUnlockAll()
         end
     end
-end
+end)()
 
 -- ========== FLY & NOCLIP (MOVEMENT) ==========
+task.wait()
 local _movCleanup = nil
 do
     local flyEnabled = false
@@ -4776,15 +4905,22 @@ do
 end
 
 getgenv()._ALSL_BatchDepSync = false
+if getgenv()._ALSL_Mark then getgenv()._ALSL_Mark("ui_build") end
 syncAllDeps()
 if Starlight and Starlight.Instance then
     Starlight.Instance.Enabled = true
 end
 getgenv()._ALSL_FastUI = false
 getgenv()._ALSL_DeferEnable = false
+if getgenv()._ALSL_Mark then getgenv()._ALSL_Mark("ui_enable") end
+if getgenv()._ALSL_DumpProf then getgenv()._ALSL_DumpProf() end
 
 if _runAutoLoad then
-    task.defer(_runAutoLoad)
+    task.defer(function()
+        _runAutoLoad()
+        if getgenv()._ALSL_Mark then getgenv()._ALSL_Mark("autoload") end
+        if getgenv()._ALSL_DumpProf then getgenv()._ALSL_DumpProf() end
+    end)
 end
 
 getgenv()._AimLockSL_Cleanup = function()
