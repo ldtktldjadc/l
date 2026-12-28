@@ -3438,6 +3438,8 @@ do
         if autoLoadoutEnabled and enforceAutoLoadout then
             enforceAutoLoadout()
         end
+        if getgenv()._ALSL_Mark then getgenv()._ALSL_Mark("autowepon_init") end
+        if getgenv()._ALSL_DumpProf then getgenv()._ALSL_DumpProf() end
     end)
 
     _conns[#_conns + 1] = lp.CharacterAdded:Connect(function()
@@ -4509,6 +4511,7 @@ local _uaCleanup = nil
                     if not (curUA and curUA.enabled) then return end
                     if not plr or plr == _lp or not char then return end
                     if not _hasAnyFinisherEquipped() then return end
+                    if not (SpectateController and SpectateController.CurrentDuelSubject) then return end
                     if not isEnemy(plr, true) then return end
                     task.spawn(function()
                         for _, pName in ipairs(_r15Parts) do
@@ -4534,23 +4537,17 @@ local _uaCleanup = nil
                     end
                 end)
 
-                task.delay(2, function()
-                    for _, plr in ipairs(_plrs:GetPlayers()) do
-                        if plr ~= _lp then
-                            _conns[#_conns + 1] = plr.CharacterAdded:Connect(function(ch) _cachePlayerCharacter(plr, ch) end)
-                            _conns[#_conns + 1] = plr.CharacterRemoving:Connect(function()
-                                if _cloneByPlayer[plr] then
-                                    pcall(function() _cloneByPlayer[plr]:Destroy() end)
-                                    _cloneByPlayer[plr] = nil
-                                end
-                            end)
-                            if plr.Character then
-                                _cachePlayerCharacter(plr, plr.Character)
-                                task.wait(0.05)
+                for _, plr in ipairs(_plrs:GetPlayers()) do
+                    if plr ~= _lp then
+                        _conns[#_conns + 1] = plr.CharacterAdded:Connect(function(ch) _cachePlayerCharacter(plr, ch) end)
+                        _conns[#_conns + 1] = plr.CharacterRemoving:Connect(function()
+                            if _cloneByPlayer[plr] then
+                                pcall(function() _cloneByPlayer[plr]:Destroy() end)
+                                _cloneByPlayer[plr] = nil
                             end
-                        end
+                        end)
                     end
-                end)
+                end
                 _conns[#_conns + 1] = _plrs.PlayerAdded:Connect(function(plr)
                     if plr ~= _lp then
                         _conns[#_conns + 1] = plr.CharacterAdded:Connect(function(ch) _cachePlayerCharacter(plr, ch) end)
@@ -4682,6 +4679,7 @@ local _uaCleanup = nil
 
             _uaInitialized = true
             _uaInitializing = false
+            if getgenv()._ALSL_Mark then getgenv()._ALSL_Mark("ua_init_done") end
 
             if _pendingConfigState then
                 _applyDecodedState(_pendingConfigState)
@@ -4690,6 +4688,8 @@ local _uaCleanup = nil
                 _refreshAllUnlockAll()
             end
             if onReady then onReady() end
+            if getgenv()._ALSL_Mark then getgenv()._ALSL_Mark("ua_ready") end
+            if getgenv()._ALSL_DumpProf then getgenv()._ALSL_DumpProf() end
         end)
     end
 
