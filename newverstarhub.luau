@@ -29,12 +29,35 @@ do
         return obj
     end
 
-    local src = getgenv()._ALSL_StarlightPatchedSrc_v3
+    getgenv()._ALSL_DeferEnable = true
+    getgenv()._ALSL_FastUI = true
+    getgenv()._ALSL_BatchDepSync = true
+
+    local src = getgenv()._ALSL_StarlightPatchedSrc_v6
     if type(src) ~= "string" or #src < 1000 then
         local rawSrc = getgenv()._ALSL_StarlightSrc
+        local cachePath = "AimLock_Starlight/starlight_src_cache.lua"
+        if (type(rawSrc) ~= "string" or #rawSrc < 1000) and type(isfile) == "function" and type(readfile) == "function" then
+            local okF, ex = pcall(isfile, cachePath)
+            if okF and ex then
+                local okR, cached = pcall(readfile, cachePath)
+                if okR and type(cached) == "string" and #cached > 10000 then
+                    rawSrc = cached
+                    getgenv()._ALSL_StarlightSrc = rawSrc
+                end
+            end
+        end
         if type(rawSrc) ~= "string" or #rawSrc < 1000 then
             rawSrc = game:HttpGet("https://raw.githubusercontent.com/Nebula-Softworks/Starlight-Interface-Suite/master/Source.lua")
             getgenv()._ALSL_StarlightSrc = rawSrc
+            if type(writefile) == "function" then
+                pcall(function()
+                    if type(isfolder) == "function" and type(makefolder) == "function" and not isfolder("AimLock_Starlight") then
+                        makefolder("AimLock_Starlight")
+                    end
+                    writefile(cachePath, rawSrc)
+                end)
+            end
         end
         src = rawSrc
         src = src:gsub("game%.Players", 'game:GetService("Players")')
@@ -44,6 +67,12 @@ do
             'local Acrylic = isStudio and require%(ReplicatedStorage%.AcrylicBundled%)[%s\r\n]*or loadstring%(game:HttpGet%("https://raw%." %.%. website %.%. "/AcrylicModule%.luau"%)%)%(%)[%s\r\n]*Acrylic%.Init%(%)',
             'local Acrylic = { Init = function() end, AcrylicPaint = function() local f = Instance.new("Frame"); f.Name = "Acrylic"; f.Visible = false; f.BackgroundTransparency = 1; local function mk(n) local c = Instance.new("ImageLabel"); c.Name = n; c.Visible = false; c.BackgroundTransparency = 1; c.ImageTransparency = 1; c.Parent = f end; mk("shadow"); mk("tint"); mk("Noise"); return { Frame = f, Model = { Size = Vector3.new() }, AddParent = function() end } end }'
         )
+        src = src:gsub(
+            'local Tween = {}[%s\r\n]*setmetatable%(Tween, {.-}%s*%)',
+            'local Tween = {} setmetatable(Tween, { __call = function(self, object, goal, callback, tweenin) if getgenv()._ALSL_FastUI then for k, v in pairs(goal) do object[k] = v end if callback then callback() end return end local tween = TweenService:Create(object, tweenin or Tween.Info(), goal) if callback then tween.Completed:Connect(callback) end tween:Play() end })'
+        )
+        src = src:gsub("until buildAttempts >= 2", "until true")
+        src = src:gsub("StarlightUI%.Enabled = true", "StarlightUI.Enabled = not getgenv()._ALSL_DeferEnable")
         src = src:gsub(
             "local function AddToolTip%(InfoStr, HoverInstance%)",
             'local function AddToolTip(InfoStr, HoverInstance) if true then return { Set = function() end, Destroy = function() end } end'
@@ -57,8 +86,24 @@ do
             'bindTheme = function(object, property, themeKey) local v = GetNestedValue(Starlight.CurrentTheme, themeKey); if v ~= nil then if object.ClassName == "UIGradient" and typeof(v) == "Color3" then object[property] = ColorSequence.new(v) else object[property] = v end end end,'
         )
         src = src:gsub(
+            'Groupbox%.Instance%.PART_Content:GetPropertyChangedSignal%("AbsoluteSize"%):Connect%(function%(%).-Groupbox%.Instance%.PART_Backdrop%.Inner%.Visible = true[%s\r\n]*end%)[%s\r\n]*Groupbox%.Instance%.PART_Backdrop%.Inner%.Visible = false[%s\r\n]*Groupbox%.Instance%.PART_Backdrop%.Inner%.Size = UDim2%.fromOffset%([%s\r\n]*Groupbox%.Instance%.PART_Backdrop%.AbsoluteSize%.X %- 2,[%s\r\n]*Groupbox%.Instance%.PART_Backdrop%.AbsoluteSize%.Y %- 2[%s\r\n]*%)[%s\r\n]*Groupbox%.Instance%.PART_Backdrop%.Inner%.Visible = true',
+            'Groupbox.Instance.PART_Backdrop.Inner.Size = UDim2.new(1, -2, 1, -2); Groupbox.Instance.PART_Backdrop.Inner.Visible = true'
+        )
+        src = src:gsub(
+            'elseif ElementInstance%.Switch then[%s\r\n]*if Element%.Values%.Style == 1 then[%s\r\n]*ElementInstance%.Visible = false[%s\r\n]*else[%s\r\n]*ElementInstance%.Visible = true[%s\r\n]*end',
+            'elseif ElementInstance.Switch then if Element.Values.Style == 1 then ElementInstance.Visible = false else ElementInstance.Visible = (Element.Instance == nil) and true or Element.Instance.Visible end'
+        )
+        src = src:gsub(
             'NestedElement%.Instances%[1%]:GetPropertyChangedSignal%("AbsolutePosition"%):Connect%(close%)',
             'NestedElement.Instances[1]:GetPropertyChangedSignal("AbsolutePosition"):Connect(function() if NestedElement and NestedElement.Instances and NestedElement.Instances[2] and NestedElement.Instances[2].Visible then close() end end)'
+        )
+        src = src:gsub(
+            'NestedElement%.Instances%[1%]:GetPropertyChangedSignal%("AbsolutePosition"%):Connect%(updPos%)',
+            'NestedElement.Instances[1]:GetPropertyChangedSignal("AbsolutePosition"):Connect(function() if NestedElement and NestedElement.Instances and NestedElement.Instances[2] and NestedElement.Instances[2].Visible then updPos() end end)'
+        )
+        src = src:gsub(
+            "function NestedElement:truncate%(%)",
+            "function NestedElement:truncate() if true then return end"
         )
         src = src:gsub(
             "RunService%.RenderStepped:Connect%(function%(%)[%s\r\n]*if mainDragging then",
@@ -68,7 +113,35 @@ do
             "local function Deactivate%(option%)",
             "local function Deactivate(option) if option:GetAttribute('Active') == false then return end"
         )
-        getgenv()._ALSL_StarlightPatchedSrc_v3 = src
+        src = src:gsub(
+            "mainWindow%.Sidebar%.Player%.PlayerIcon%.Image =.-ContentProvider:PreloadAsync%(.-end%)",
+            'mainWindow.Sidebar.Player.Header.Text = Player.DisplayName; mainWindow.Sidebar.Player.subheader.Text = Player.Name; task.spawn(function() pcall(function() mainWindow.Sidebar.Player.PlayerIcon.Image = Players:GetUserThumbnailAsync(Player.UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size48x48) end) end)'
+        )
+        src = src:gsub(
+            "themeEvent%.Event:Connect%(function%(%)[%s\r\n]*if optioninstance:GetAttribute%(\"Active\"%) then[%s\r\n]*Activate%(optioninstance%)[%s\r\n]*else[%s\r\n]*Deactivate%(optioninstance%)[%s\r\n]*end[%s\r\n]*end%)",
+            ""
+        )
+        src = src:gsub(
+            'NestedElement%.Instances%[1%]%.Interact%.MouseButton1Click:Connect%(function%(%)[%s\r\n]*if NestedElement%.Instances%[2%]%.Visible then[%s\r\n]*close%(%)[%s\r\n]*else[%s\r\n]*NestedElement%.Instances%[2%]%.Visible = true[%s\r\n]*height = NestedElement%.Instances%[2%]%.List%.AbsoluteCanvasSize%.Y >= 175 and 175[%s\r\n]*or NestedElement%.Instances%[2%]%.List%.AbsoluteCanvasSize%.Y',
+            'local _ddBuilt = false; local _ddEnsure; NestedElement.Instances[1].Interact.MouseButton1Click:Connect(function() if NestedElement.Instances[2].Visible then close() else NestedElement.Instances[2].Visible = true; if _ddEnsure then _ddEnsure() end local _acy = NestedElement.Instances[2].List.AbsoluteCanvasSize.Y; if _acy <= 0 then _acy = #(NestedElement.Values.Options or {}) * 30 + 10 end; height = _acy >= 175 and 175 or _acy'
+        )
+        src = src:gsub(
+            'Refresh%(%)[%s\r\n]*NestedElement%.Instances%[2%]%.Size = UDim2%.fromOffset%([%s\r\n]*math%.ceil%(NestedElement%.Instances%[1%]%.AbsoluteSize%.X%),[%s\r\n]*NestedElement%.Instances%[2%]%.Size%.Y%.Offset[%s\r\n]*%)[%s\r\n]*NestedElement%.Instances%[2%]%.Position = UDim2%.fromOffset%([%s\r\n]*math%.ceil%(NestedElement%.Instances%[1%]%.AbsolutePosition%.X%),[%s\r\n]*math%.ceil%(NestedElement%.Instances%[1%]%.AbsolutePosition%.Y%) %+ %(135 / 2%) %+ 30[%s\r\n]*%)[%s\r\n]*local preoptions = NestedElement%.Values%.CurrentOption[%s\r\n]*NestedElement%.Values%.CurrentOption = {}[%s\r\n]*for i, v in pairs%(preoptions%) do[%s\r\n]*for _, optioninstance in pairs%(NestedElement%.Instances%[2%]%.List:GetChildren%(%)%) do[%s\r\n]*if optioninstance%.Name == "OPTION_" %.%. v then[%s\r\n]*ToggleOption%(optioninstance%)[%s\r\n]*end[%s\r\n]*end[%s\r\n]*end',
+            '_ddEnsure = function() if _ddBuilt then return end _ddBuilt = true; Refresh(); for _, _v in pairs(NestedElement.Values.CurrentOption or {}) do local _oi = NestedElement.Instances[2].List:FindFirstChild("OPTION_" .. tostring(_v)); if _oi then Activate(_oi) end end end; pcall(function() NestedElement.Values.Callback(NestedElement.Values.CurrentOption) end)'
+        )
+        src = src:gsub(
+            'Refresh%(%)[%s\r\n]*local preoptions = table%.clone%(NestedElement%.Values%.CurrentOption or {}%)[%s\r\n]*NestedElement%.Values%.CurrentOption = {}[%s\r\n]*task%.delay%(1 / 60, function%(%).-NestedElement%.Instances%[1%]%.Header%.PlaceholderText = NestedElement%.Values%.Placeholder[%s\r\n]*or "%-%-"[%s\r\n]*end%)',
+            '_ddBuilt = false; NestedElement.Instances[1].Header.Text = Table.Unpack(NestedElement.Values.CurrentOption or {}); NestedElement.Instances[1].Header.PlaceholderText = NestedElement.Values.Placeholder or "--"; pcall(function() NestedElement.Values.Callback(NestedElement.Values.CurrentOption) end)'
+        )
+        src = src:gsub(
+            "local function Hide%(Interface, JustHide: boolean%?, Notify: boolean%?, Bind: string%?%)",
+            "local function Hide(Interface, JustHide, Notify, Bind) if Interface.ClassName == 'ScreenGui' then Interface.Enabled = false else Interface.Visible = false end Starlight.Minimized = true do return end"
+        )
+        src = src:gsub(
+            "local function Unhide%(Interface%)",
+            "local function Unhide(Interface) if Interface.ClassName == 'ScreenGui' then Interface.Enabled = true else Interface.Visible = true end Starlight.Minimized = false do return end"
+        )
+        getgenv()._ALSL_StarlightPatchedSrc_v6 = src
     end
 
     local _noop = function() end
@@ -97,6 +170,7 @@ pcall(function()
     local sc = ctrl:FindFirstChild("SpectateController")
     if sc then SpectateController = require(sc) end
 end)
+_fixId()
 
 local AimLockSettings = {
     Enabled = false,
@@ -345,7 +419,13 @@ pcall(function() RunService:UnbindFromRenderStep("AimLockLate") end)
 if CameraController and CameraController.Rotation then
     RunService:BindToRenderStep("AimLockLate", Enum.RenderPriority.Last.Value, function()
         if CameraController.IsFrozen or not AimLockSettings.Enabled then return end
-        local target, targetFighter = getTarget()
+        local _now = os.clock()
+        if _now - (getgenv()._ALSL_alT or 0) >= 0.05 or not (getgenv()._ALSL_alTarget and getgenv()._ALSL_alTarget.Parent) then
+            getgenv()._ALSL_alT = _now
+            local t, f = getTarget()
+            getgenv()._ALSL_alTarget, getgenv()._ALSL_alFighter = t, f
+        end
+        local target, targetFighter = getgenv()._ALSL_alTarget, getgenv()._ALSL_alFighter
         if not target then return end
 
         local camera = workspace.CurrentCamera
@@ -394,13 +474,17 @@ if not getgenv()._KETY_NCChains and hookmetamethod and newcclosure then
     local chains = {}
     getgenv()._KETY_NCChains = chains
     local realOld
+    local installed = false
     local function callReal(self, ...) return realOld(self, ...) end
-    realOld = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
-        local ch = chains[getnamecallmethod()]
-        if ch then return ch(self, ...) end
-        return realOld(self, ...)
-    end))
     getgenv().KETY_HookNamecall = function(methods, make)
+        if not installed then
+            installed = true
+            realOld = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
+                local ch = chains[getnamecallmethod()]
+                if ch then return ch(self, ...) end
+                return realOld(self, ...)
+            end))
+        end
         for i = 1, #methods do
             local m = methods[i]
             chains[m] = make(chains[m] or callReal)
@@ -475,6 +559,7 @@ do
         saCurrentTarget = target
     end)
 
+    getgenv()._ALSL_InstallSilent = function()
     if getgenv().KETY_HookNamecall and checkcaller and not getgenv()._SilentNCHooked then
         getgenv()._SilentNCHooked = true
         getgenv().KETY_HookNamecall({"Raycast", "raycast"}, function(old)
@@ -504,6 +589,7 @@ do
                 return old(self, ...)
             end
         end)
+    end
     end
 end
 
@@ -551,7 +637,8 @@ getgenv()._KETY_OnClear = function(self)
     end
 end
 
-if not getgenv().ParticleHooked and hookfunction then
+getgenv()._ALSL_EnsureParticleHook = function()
+    if getgenv().ParticleHooked or not hookfunction then return end
     getgenv().ParticleHooked = true
     local _wrap = newcclosure or function(f) return f end
     local _tempPE = Instance.new("ParticleEmitter")
@@ -1668,26 +1755,126 @@ local function mkDropdown(box, labelName, lblIdx, ddIdx, opts, defOpt, onChange)
             if type(v) ~= "string" or v == "" or v == val then return end
             val = v
             onChange(val)
-            if dd and dd.Set then
+            local curOpts = dd and dd.Values and dd.Values.Options
+            if dd and dd.Set and (type(curOpts) ~= "table" or table.find(curOpts, val)) then
                 suppressUntil = os.clock() + 0.15
                 pcall(function() dd:Set({ CurrentOption = { val } }) end)
             end
         end,
     }
-    return dd
+    return dd, lbl
+end
+
+local _allDepGroups = {}
+local function makeDepGroup(isVisibleFn)
+    local items = {}
+    local function sync(force)
+        if not force and getgenv()._ALSL_BatchDepSync then return end
+        local vis = not not isVisibleFn()
+        for _, item in ipairs(items) do
+            if item and item.Instance and typeof(item.Instance) == "Instance" then
+                if item.Instance.Visible ~= vis then
+                    item.Instance.Visible = vis
+                end
+            end
+        end
+    end
+    local grp = { items = items, sync = sync }
+    function grp:add(...)
+        for i = 1, select("#", ...) do
+            local el = select(i, ...)
+            if el then items[#items + 1] = el end
+        end
+        sync()
+        return grp
+    end
+    _allDepGroups[#_allDepGroups + 1] = grp
+    return grp
+end
+
+local function syncAllDeps()
+    for _, grp in ipairs(_allDepGroups) do
+        grp.sync(true)
+    end
 end
 
 local function mkColor(parentToggle, cpIdx, defCol, onChange)
     local val = defCol
     local suppress = false
-    local cp = parentToggle:AddColorPicker({
-        CurrentValue = defCol,
-        Callback = function(v)
-            if suppress or typeof(v) ~= "Color3" then return end
-            val = v
-            onChange(val)
-        end,
-    }, cpIdx)
+    local cp = nil
+    local swatch = nil
+
+    local function attachRealPicker(openNow)
+        if cp then return end
+        if swatch then
+            pcall(function() swatch:Destroy() end)
+            swatch = nil
+        end
+        cp = parentToggle:AddColorPicker({
+            CurrentValue = val,
+            Callback = function(v)
+                if suppress or typeof(v) ~= "Color3" then return end
+                val = v
+                onChange(val)
+            end,
+        }, cpIdx)
+        if openNow then
+            task.defer(function()
+                pcall(function()
+                    local gui = Starlight and Starlight.Instance
+                    local pop = gui and gui:FindFirstChild("PopupOverlay") and gui.PopupOverlay:FindFirstChild("COLORPICKER_" .. cpIdx)
+                    if pop then
+                        pop.Visible = true
+                        pop.Size = UDim2.fromOffset(320, 245)
+                        if pop:FindFirstChild("Container") then pop.Container.Visible = true end
+                        if pop:FindFirstChild("TabSelector") then pop.TabSelector.Visible = true end
+                        if pop:FindFirstChild("Buttons") then pop.Buttons.Visible = true end
+                        local c
+                        c = UserInputService.InputBegan:Connect(function(i)
+                            if i.UserInputType ~= Enum.UserInputType.MouseButton1 then return end
+                            if not pop or not pop.Parent or not pop.Visible then
+                                c:Disconnect()
+                                return
+                            end
+                            local p, pos, sz = i.Position, pop.AbsolutePosition, pop.AbsoluteSize
+                            if not (p.X >= pos.X and p.X <= pos.X + sz.X and p.Y >= pos.Y and p.Y <= pos.Y + sz.Y) then
+                                pop.Visible = false
+                                c:Disconnect()
+                            end
+                        end)
+                    end
+                end)
+            end)
+        end
+    end
+
+    local pInst = parentToggle and parentToggle.Instance
+    local container = pInst and pInst:FindFirstChild("ElementContainer")
+    if container then
+        local btn = Instance.new("TextButton")
+        btn.Name = "SWATCH_" .. cpIdx
+        btn.Size = UDim2.fromOffset(20, 20)
+        btn.BackgroundColor3 = val
+        btn.BorderSizePixel = 0
+        btn.Text = ""
+        btn.AutoButtonColor = false
+        btn.Parent = container
+        local cr = Instance.new("UICorner")
+        cr.CornerRadius = UDim.new(0, 5)
+        cr.Parent = btn
+        local st = Instance.new("UIStroke")
+        st.Color = Color3.fromRGB(65, 69, 77)
+        st.Thickness = 1
+        st.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+        st.Parent = btn
+        swatch = btn
+        btn.MouseButton1Click:Connect(function()
+            attachRealPicker(true)
+        end)
+    else
+        attachRealPicker(false)
+    end
+
     _cfgItems[cpIdx] = {
         kind = "color",
         get = function() return _colorToHex(val) end,
@@ -1699,14 +1886,27 @@ local function mkColor(parentToggle, cpIdx, defCol, onChange)
             if not c then return end
             val = c
             onChange(val)
-            if cp and cp.Set then
+            if swatch then
+                swatch.BackgroundColor3 = c
+            elseif cp and cp.Set then
                 suppress = true
                 pcall(function() cp:Set({ CurrentValue = c }, nil, true) end)
                 suppress = false
             end
         end,
     }
-    return cp
+    return {
+        Set = function(_, t)
+            if type(t) == "table" and typeof(t.CurrentValue) == "Color3" then
+                val = t.CurrentValue
+                if swatch then
+                    swatch.BackgroundColor3 = val
+                elseif cp and cp.Set then
+                    cp:Set(t)
+                end
+            end
+        end,
+    }
 end
 
 -- ========== KEYBIND MENU & BIND LOGIC ==========
@@ -1851,6 +2051,8 @@ local function createBindFeature(box, prefix, labelText, getState, setState)
     }
     local suppressCb = false
 
+    local depGroup = makeDepGroup(getState)
+
     local toggleObj = box:CreateToggle({
         Name = "Enabled",
         CurrentValue = false,
@@ -1858,6 +2060,7 @@ local function createBindFeature(box, prefix, labelText, getState, setState)
         Callback = function(v)
             if suppressCb then return end
             setState(v)
+            depGroup.sync()
             updateKeybindMenu()
         end,
     }, prefix .. "_Enabled")
@@ -1871,6 +2074,7 @@ local function createBindFeature(box, prefix, labelText, getState, setState)
             pcall(function() toggleObj:Set({ CurrentValue = state }) end)
             suppressCb = false
         end
+        depGroup.sync()
         updateKeybindMenu()
     end
 
@@ -1909,6 +2113,9 @@ local function createBindFeature(box, prefix, labelText, getState, setState)
             updateKeybindMenu()
         end,
     }, prefix .. "_HoldMode")
+    entry.holdObj = holdObj
+    entry.depGroup = depGroup
+    depGroup:add(keyBtn, holdObj)
 
     _cfgItems[prefix .. "_Enabled"] = {
         kind = "bool",
@@ -1959,7 +2166,8 @@ local function createBindFeature(box, prefix, labelText, getState, setState)
     return entry
 end
 
-createBindFeature(
+local alPredDep, alSmoothDep
+local alBindEntry = createBindFeature(
     MainBox,
     "AL",
     "AimLock",
@@ -1970,32 +2178,35 @@ createBindFeature(
             AL_LockedTarget = nil
             AL_LockedFighter = nil
         end
+        if alPredDep then alPredDep.sync() end
+        if alSmoothDep then alSmoothDep.sync() end
     end
 )
 
-createBindFeature(
+local saBindEntry = createBindFeature(
     SilentBox,
     "SA",
     "Silent Aim",
     function() return getgenv().SilentConfig.Enabled end,
-    function(v) getgenv().SilentConfig.Enabled = v end
+    function(v)
+        getgenv().SilentConfig.Enabled = v
+        if v and getgenv()._ALSL_InstallSilent then getgenv()._ALSL_InstallSilent() end
+    end
 )
 
-createBindFeature(
-    EspBox,
-    "ESP",
-    "ESP",
-    function() return espSettings.MasterEnabled end,
-    function(v) espSettings.MasterEnabled = v end
-)
+local espDep, espFillDep, espWallDep
+mkToggle(EspBox, "Enabled", "ESP_Enabled", false, function(v)
+    espSettings.MasterEnabled = v
+    if espDep then espDep.sync() end
+    if espFillDep then espFillDep.sync() end
+    if espWallDep then espWallDep.sync() end
+end)
 
-createBindFeature(
-    TeamEspBox,
-    "TESP",
-    "Team ESP",
-    function() return teamEspSettings.Enabled end,
-    function(v) teamEspSettings.Enabled = v end
-)
+local tespDep
+mkToggle(TeamEspBox, "Enabled", "TESP_Enabled", false, function(v)
+    teamEspSettings.Enabled = v
+    if tespDep then tespDep.sync() end
+end)
 
 mkToggle(SettingMenuBox, "KeyBindMenu", "CFG_ShowKBMenu", true, function(v)
     _kbShowMenu = v
@@ -2073,19 +2284,27 @@ do
         if not okR then return false end
         local okD, decoded = pcall(function() return HttpService:JSONDecode(raw) end)
         if not okD or type(decoded) ~= "table" then return false end
+        if getgenv()._ALSL_Loading then return false end
+        getgenv()._ALSL_Loading = true
         _suppressKBUpdate = true
-        for idx, item in pairs(_cfgItems) do
-            if not item.isBindEnabled and decoded[idx] ~= nil then
-                pcall(item.set, decoded[idx])
+        getgenv()._ALSL_FastUI = true
+        getgenv()._ALSL_BatchDepSync = true
+        if decoded["UnlockAll_State"] ~= nil and _cfgItems["UnlockAll_State"] then
+            pcall(_cfgItems["UnlockAll_State"].set, decoded["UnlockAll_State"])
+        end
+        for pass = 1, 2 do
+            for idx, item in pairs(_cfgItems) do
+                if idx ~= "UnlockAll_State" and (pass == 2) == (item.isBindEnabled == true) and decoded[idx] ~= nil then
+                    pcall(item.set, decoded[idx])
+                end
             end
         end
-        for idx, item in pairs(_cfgItems) do
-            if item.isBindEnabled and decoded[idx] ~= nil then
-                pcall(item.set, decoded[idx])
-            end
-        end
+        getgenv()._ALSL_BatchDepSync = false
         _suppressKBUpdate = false
         updateKeybindMenu()
+        syncAllDeps()
+        getgenv()._ALSL_FastUI = false
+        getgenv()._ALSL_Loading = false
         return true
     end
 
@@ -2346,157 +2565,211 @@ end)
 
 updateKeybindMenu()
 
-MainBox:CreateDivider()
-
-SilentBox:CreateDivider()
-mkDropdown(SilentBox, "Target Part", "SA_PartLbl", "SA_Part", _targetPartValues, "HitboxHead", function(v)
-    getgenv().SilentConfig.SilentTargetPart = v
-end)
-mkSlider(SilentBox, "Hit Chance (%)", "SA_Chance", 1, 100, 1, 100, function(v) getgenv().SilentConfig.SilentHitChance = v end)
-mkSlider(SilentBox, "FOV", "SA_FOV", 10, 1000, 1, 100, function(v) getgenv().SilentConfig.SilentFOV = v end)
-mkToggle(SilentBox, "Wall Check", "SA_Wall", false, function(v) getgenv().SilentConfig.WallCheck = v end)
-mkToggle(SilentBox, "Team Check", "SA_Team", false, function(v) getgenv().SilentConfig.TeamCheck = v end)
-
-mkToggle(MainBox, "TeamCheck", "AL_Team", false, function(v) AimLockSettings.TeamCheck = v end)
-mkToggle(MainBox, "VisibleCheck", "AL_Vis", false, function(v) AimLockSettings.VisibleCheck = v end)
-mkToggle(MainBox, "AliveCheck", "AL_Alive", true, function(v) AimLockSettings.AliveCheck = v end)
-mkToggle(MainBox, "StickyAim", "AL_Sticky", false, function(v) AimLockSettings.StickyAim = v end)
-mkSlider(MainBox, "Distance", "AL_Dist", 1, 5000, 1, 500, function(v) AimLockSettings.Distance = v end)
-
-mkDropdown(MainBox, "Target Part", "AL_PartLbl", "AL_Part", _targetPartValues, "HitboxHead", function(v)
-    AimLockSettings.TargetPart = v
-end)
-
-MainBox:CreateDivider()
-mkToggle(MainBox, "Prediction", "AL_Pred", false, function(v) AimLockSettings.Prediction = v end)
-mkSlider(MainBox, "Pred X (Division)", "AL_PredX", 1, 50, 0.1, 10, function(v) AimLockSettings.PredX = v end)
-mkSlider(MainBox, "Pred Y (Division)", "AL_PredY", 1, 50, 0.1, 10, function(v) AimLockSettings.PredY = v end)
-
-MainBox:CreateDivider()
-mkToggle(MainBox, "Smoothing", "AL_Smooth", false, function(v) AimLockSettings.Smoothing = v end)
-mkSlider(MainBox, "Smoothness X", "AL_SmoothX", 0, 50, 0.1, 0, function(v) AimLockSettings.SmoothX = v end)
-mkSlider(MainBox, "Smoothness Y", "AL_SmoothY", 0, 50, 0.1, 0, function(v) AimLockSettings.SmoothY = v end)
-mkSlider(MainBox, "Sensitivity", "AL_Sens", 0, 2, 0.01, 1, function(v) AimLockSettings.Sensitivity = v end)
-
-local FovToggle = mkToggle(FovBox, "FOV Enabled", "AL_FovOn", false, function(v) AimLockSettings.FovEnabled = v end)
-mkColor(FovToggle, "AL_FovCol1", AimLockSettings.FovColor, function(v) AimLockSettings.FovColor = v end)
-mkColor(FovToggle, "AL_FovCol2", AimLockSettings.FovColor2, function(v) AimLockSettings.FovColor2 = v end)
-
-mkSlider(FovBox, "Size", "AL_FovSize", 20, 1000, 1, 150, function(v) AimLockSettings.FovSize = v end)
-
-mkDropdown(FovBox, "Shape", "AL_ShapeLbl", "AL_Shape", { "Circle", "Square" }, "Circle", function(v)
-    AimLockSettings.FovShape = v
-end)
-
-mkDropdown(FovBox, "Style", "AL_StyleLbl", "AL_Style", { "Smooth", "Static", "Pulse", "Rainbow", "Rotate" }, "Smooth", function(v)
-    AimLockSettings.FovStyle = v
-end)
-
-mkToggle(FovBox, "Filled", "AL_FovFill", false, function(v) AimLockSettings.FovFilled = v end)
-mkToggle(FovBox, "Glow", "AL_FovGlow", false, function(v) AimLockSettings.FovGlow = v end)
-mkToggle(FovBox, "Gradient", "AL_FovGrad", false, function(v) AimLockSettings.FovGradient = v end)
-mkSlider(FovBox, "Thickness", "AL_FovThick", 1, 10, 0.1, 1.5, function(v) AimLockSettings.FovThickness = v end)
-mkSlider(FovBox, "Transparency", "AL_FovTrans", 0, 1, 0.01, 0, function(v) AimLockSettings.FovTransparency = v end)
-
--- ========== ESP UI (NewModpack) ==========
-EspBox:CreateDivider()
-local EspBoxTgl = mkToggle(EspBox, "Box", "ESP_Box", false, function(v) espSettings.Box = v end)
-mkColor(EspBoxTgl, "ESP_Box_Color", espSettings.BoxColor, function(v) espSettings.BoxColor = v end)
-mkDropdown(EspBox, "Box Type", "ESP_BoxTypeLbl", "ESP_Box_Type", { "Full", "Corner" }, "Full", function(v) espSettings.BoxType = v end)
-
-local EspBoxFillTgl = mkToggle(EspBox, "Box fill", "ESP_BoxFill", false, function(v) espSettings.BoxFill = v end)
-mkColor(EspBoxFillTgl, "ESP_BoxFill_Color", espSettings.BoxFillColor, function(v) espSettings.BoxFillColor = v end)
-mkToggle(EspBox, "Use Image Fill", "ESP_BoxFillImage", false, function(v) espSettings.BoxFillImage = v end)
 do
-    local imgSuppress = false
-    local imgIn = EspBox:CreateInput({
-        Name = "Image ID",
-        CurrentValue = "",
-        PlaceholderText = "e.g. 123456789",
-        RemoveTextAfterFocusLost = false,
-        RemoveTextOnFocus = false,
-        Enter = false,
-        Callback = function(v)
-            if imgSuppress then return end
-            espSettings.BoxFillImageID = (type(v) == "string" and v:gsub("%D", "")) or (type(v) == "number" and tostring(v)) or ""
-        end,
-    }, "ESP_BoxFillImageID")
-    _cfgItems["ESP_BoxFillImageID"] = {
-        kind = "string",
-        get = function() return espSettings.BoxFillImageID end,
-        set = function(v)
-            local s = (type(v) == "string" and v:gsub("%D", "")) or ""
-            if s == espSettings.BoxFillImageID then return end
-            espSettings.BoxFillImageID = s
-            if imgIn and imgIn.Set then
-                imgSuppress = true
-                pcall(function() imgIn:Set({ CurrentValue = s }) end)
-                imgSuppress = false
-            end
-        end,
-    }
+    local saDiv1 = SilentBox:CreateDivider()
+    local _, saPartLbl = mkDropdown(SilentBox, "Target Part", "SA_PartLbl", "SA_Part", _targetPartValues, "HitboxHead", function(v)
+        getgenv().SilentConfig.SilentTargetPart = v
+    end)
+    saBindEntry.depGroup:add(
+        saDiv1,
+        saPartLbl,
+        mkSlider(SilentBox, "Hit Chance (%)", "SA_Chance", 1, 100, 1, 100, function(v) getgenv().SilentConfig.SilentHitChance = v end),
+        mkSlider(SilentBox, "FOV", "SA_FOV", 10, 1000, 1, 100, function(v) getgenv().SilentConfig.SilentFOV = v end),
+        mkToggle(SilentBox, "Wall Check", "SA_Wall", false, function(v) getgenv().SilentConfig.WallCheck = v end),
+        mkToggle(SilentBox, "Team Check", "SA_Team", false, function(v) getgenv().SilentConfig.TeamCheck = v end)
+    )
 end
 
-local EspDistTgl = mkToggle(EspBox, "DistanceEsp", "ESP_Distance", false, function(v) espSettings.Distance = v end)
-mkColor(EspDistTgl, "ESP_Distance_Color", espSettings.DistanceColor, function(v) espSettings.DistanceColor = v end)
+do
+    local alDiv1 = MainBox:CreateDivider()
+    local alTeam   = mkToggle(MainBox, "TeamCheck", "AL_Team", false, function(v) AimLockSettings.TeamCheck = v end)
+    local alVis    = mkToggle(MainBox, "VisibleCheck", "AL_Vis", false, function(v) AimLockSettings.VisibleCheck = v end)
+    local alAlive  = mkToggle(MainBox, "AliveCheck", "AL_Alive", true, function(v) AimLockSettings.AliveCheck = v end)
+    local alSticky = mkToggle(MainBox, "StickyAim", "AL_Sticky", false, function(v) AimLockSettings.StickyAim = v end)
+    local alDist   = mkSlider(MainBox, "Distance", "AL_Dist", 1, 5000, 1, 500, function(v) AimLockSettings.Distance = v end)
+    local _, alPartLbl = mkDropdown(MainBox, "Target Part", "AL_PartLbl", "AL_Part", _targetPartValues, "HitboxHead", function(v)
+        AimLockSettings.TargetPart = v
+    end)
 
-local EspWeapTgl = mkToggle(EspBox, "WeaponESP", "ESP_Weapon", false, function(v) espSettings.Weapon = v end)
-mkColor(EspWeapTgl, "ESP_Weapon_Color", espSettings.WeaponColor, function(v) espSettings.WeaponColor = v end)
+    local alDiv2 = MainBox:CreateDivider()
+    alPredDep = makeDepGroup(function() return AimLockSettings.Enabled and AimLockSettings.Prediction end)
+    local alPred = mkToggle(MainBox, "Prediction", "AL_Pred", false, function(v)
+        AimLockSettings.Prediction = v
+        alPredDep.sync()
+    end)
+    alPredDep:add(
+        mkSlider(MainBox, "Pred X (Division)", "AL_PredX", 1, 50, 0.1, 10, function(v) AimLockSettings.PredX = v end),
+        mkSlider(MainBox, "Pred Y (Division)", "AL_PredY", 1, 50, 0.1, 10, function(v) AimLockSettings.PredY = v end)
+    )
 
-local EspAmmoTgl = mkToggle(EspBox, "AmmoESP", "ESP_Ammo", false, function(v) espSettings.Ammo = v end)
-mkColor(EspAmmoTgl, "ESP_Ammo_Color", espSettings.AmmoColor, function(v) espSettings.AmmoColor = v end)
+    local alDiv3 = MainBox:CreateDivider()
+    alSmoothDep = makeDepGroup(function() return AimLockSettings.Enabled and AimLockSettings.Smoothing end)
+    local alSmooth = mkToggle(MainBox, "Smoothing", "AL_Smooth", false, function(v)
+        AimLockSettings.Smoothing = v
+        alSmoothDep.sync()
+    end)
+    alSmoothDep:add(
+        mkSlider(MainBox, "Smoothness X", "AL_SmoothX", 0, 50, 0.1, 0, function(v) AimLockSettings.SmoothX = v end),
+        mkSlider(MainBox, "Smoothness Y", "AL_SmoothY", 0, 50, 0.1, 0, function(v) AimLockSettings.SmoothY = v end),
+        mkSlider(MainBox, "Sensitivity", "AL_Sens", 0, 2, 0.01, 1, function(v) AimLockSettings.Sensitivity = v end)
+    )
+    alBindEntry.depGroup:add(alDiv1, alTeam, alVis, alAlive, alSticky, alDist, alPartLbl, alDiv2, alPred, alDiv3, alSmooth)
+end
 
-mkToggle(EspBox, "RankESP", "ESP_Rank", false, function(v) espSettings.Rank = v end)
+do
+    local fovDep = makeDepGroup(function() return AimLockSettings.FovEnabled end)
+    local FovToggle = mkToggle(FovBox, "FOV Enabled", "AL_FovOn", false, function(v)
+        AimLockSettings.FovEnabled = v
+        fovDep.sync()
+    end)
+    mkColor(FovToggle, "AL_FovCol1", AimLockSettings.FovColor, function(v) AimLockSettings.FovColor = v end)
+    mkColor(FovToggle, "AL_FovCol2", AimLockSettings.FovColor2, function(v) AimLockSettings.FovColor2 = v end)
 
-local EspKatanaTgl = mkToggle(EspBox, "KatanaESP", "ESP_Katana", false, function(v) espSettings.Katana = v end)
-mkColor(EspKatanaTgl, "ESP_Katana_Color", espSettings.KatanaColor, function(v) espSettings.KatanaColor = v end)
+    local fovSize = mkSlider(FovBox, "Size", "AL_FovSize", 20, 1000, 1, 150, function(v) AimLockSettings.FovSize = v end)
+    local _, fovShapeLbl = mkDropdown(FovBox, "Shape", "AL_ShapeLbl", "AL_Shape", { "Circle", "Square" }, "Circle", function(v)
+        AimLockSettings.FovShape = v
+    end)
+    local _, fovStyleLbl = mkDropdown(FovBox, "Style", "AL_StyleLbl", "AL_Style", { "Smooth", "Static", "Pulse", "Rainbow", "Rotate" }, "Smooth", function(v)
+        AimLockSettings.FovStyle = v
+    end)
+    fovDep:add(
+        fovSize, fovShapeLbl, fovStyleLbl,
+        mkToggle(FovBox, "Filled", "AL_FovFill", false, function(v) AimLockSettings.FovFilled = v end),
+        mkToggle(FovBox, "Glow", "AL_FovGlow", false, function(v) AimLockSettings.FovGlow = v end),
+        mkToggle(FovBox, "Gradient", "AL_FovGrad", false, function(v) AimLockSettings.FovGradient = v end),
+        mkSlider(FovBox, "Thickness", "AL_FovThick", 1, 10, 0.1, 1.5, function(v) AimLockSettings.FovThickness = v end),
+        mkSlider(FovBox, "Transparency", "AL_FovTrans", 0, 1, 0.01, 0, function(v) AimLockSettings.FovTransparency = v end)
+    )
+end
 
-local EspBoneTgl = mkToggle(EspBox, "BoneESP", "ESP_Bone", false, function(v) espSettings.Bone = v end)
-mkColor(EspBoneTgl, "ESP_Bone_Color", espSettings.BoneColor, function(v) espSettings.BoneColor = v end)
+-- ========== ESP UI (NewModpack) ==========
+do
+    espDep     = makeDepGroup(function() return espSettings.MasterEnabled end)
+    espFillDep = makeDepGroup(function() return espSettings.MasterEnabled and espSettings.BoxFill end)
+    espWallDep = makeDepGroup(function() return espSettings.MasterEnabled and espSettings.WallESP end)
 
-local EspTracerTgl = mkToggle(EspBox, "TracerESP", "ESP_Tracer", false, function(v) espSettings.Tracer = v end)
-mkColor(EspTracerTgl, "ESP_Tracer_Color", espSettings.TracerColor, function(v) espSettings.TracerColor = v end)
+    local espDiv1 = EspBox:CreateDivider()
+    local EspBoxTgl = mkToggle(EspBox, "Box", "ESP_Box", false, function(v) espSettings.Box = v end)
+    mkColor(EspBoxTgl, "ESP_Box_Color", espSettings.BoxColor, function(v) espSettings.BoxColor = v end)
+    local _, espBoxTypeLbl = mkDropdown(EspBox, "Box Type", "ESP_BoxTypeLbl", "ESP_Box_Type", { "Full", "Corner" }, "Full", function(v) espSettings.BoxType = v end)
 
-local EspNameTgl = mkToggle(EspBox, "NameESP", "ESP_Name", false, function(v) espSettings.Name = v end)
-mkColor(EspNameTgl, "ESP_Name_Color", espSettings.NameColor, function(v) espSettings.NameColor = v end)
-mkColor(EspNameTgl, "ESP_TextStroke_Color", espSettings.TextStrokeColor, function(v) espSettings.TextStrokeColor = v end)
-
-local EspHpTgl = mkToggle(EspBox, "HP Bar", "ESP_HP", false, function(v) espSettings.HP = v end)
-mkColor(EspHpTgl, "ESP_HP_Color", espSettings.HPColor, function(v) espSettings.HPColor = v end)
-
-mkToggle(EspBox, "Team Check", "ESP_TeamCheck", false, function(v) getgenv().ESPSettings_TeamCheck = v end)
-
-local EspWallTgl = mkToggle(EspBox, "Wall ESP", "WallESP_Enabled", false, function(v)
-    espSettings.WallESP = v
-    if not v then
-        for _, p in pairs(Players:GetPlayers()) do
-            clearHighlight(p)
-        end
+    local EspBoxFillTgl = mkToggle(EspBox, "Box fill", "ESP_BoxFill", false, function(v)
+        espSettings.BoxFill = v
+        espFillDep.sync()
+    end)
+    mkColor(EspBoxFillTgl, "ESP_BoxFill_Color", espSettings.BoxFillColor, function(v) espSettings.BoxFillColor = v end)
+    local espFillImgTgl = mkToggle(EspBox, "Use Image Fill", "ESP_BoxFillImage", false, function(v) espSettings.BoxFillImage = v end)
+    local imgIn
+    do
+        local imgSuppress = false
+        imgIn = EspBox:CreateInput({
+            Name = "Image ID",
+            CurrentValue = "",
+            PlaceholderText = "e.g. 123456789",
+            RemoveTextAfterFocusLost = false,
+            RemoveTextOnFocus = false,
+            Enter = false,
+            Callback = function(v)
+                if imgSuppress then return end
+                espSettings.BoxFillImageID = (type(v) == "string" and v:gsub("%D", "")) or (type(v) == "number" and tostring(v)) or ""
+            end,
+        }, "ESP_BoxFillImageID")
+        _cfgItems["ESP_BoxFillImageID"] = {
+            kind = "string",
+            get = function() return espSettings.BoxFillImageID end,
+            set = function(v)
+                local s = (type(v) == "string" and v:gsub("%D", "")) or ""
+                if s == espSettings.BoxFillImageID then return end
+                espSettings.BoxFillImageID = s
+                if imgIn and imgIn.Set then
+                    imgSuppress = true
+                    pcall(function() imgIn:Set({ CurrentValue = s }) end)
+                    imgSuppress = false
+                end
+            end,
+        }
     end
-end)
-mkColor(EspWallTgl, "WallESP_WallColor", espSettings.WallESPColor, function(v) espSettings.WallESPColor = v end)
-mkColor(EspWallTgl, "WallESP_NoWallColor", espSettings.WallESPNoWallColor, function(v) espSettings.WallESPNoWallColor = v end)
-mkSlider(EspBox, "Wall ESP Transparency", "WallESP_Transparency", 0, 100, 1, 50, function(v) espSettings.WallESPTransparency = v / 100 end)
+    espFillDep:add(espFillImgTgl, imgIn)
 
-TeamEspBox:CreateDivider()
-local TEspBoxTgl = mkToggle(TeamEspBox, "Box", "TeamESP_Box", true, function(v) teamEspSettings.Box = v end)
-mkColor(TEspBoxTgl, "TeamESP_Box_Color", teamEspSettings.BoxColor, function(v) teamEspSettings.BoxColor = v end)
-mkDropdown(TeamEspBox, "Box Type", "TeamESP_BoxTypeLbl", "TeamESP_Box_Type", { "Full", "Corner" }, "Full", function(v) teamEspSettings.BoxType = v end)
+    local EspDistTgl = mkToggle(EspBox, "DistanceEsp", "ESP_Distance", false, function(v) espSettings.Distance = v end)
+    mkColor(EspDistTgl, "ESP_Distance_Color", espSettings.DistanceColor, function(v) espSettings.DistanceColor = v end)
 
-local TEspNameTgl = mkToggle(TeamEspBox, "Name", "TeamESP_Name", true, function(v) teamEspSettings.Name = v end)
-mkColor(TEspNameTgl, "TeamESP_Name_Color", teamEspSettings.NameColor, function(v) teamEspSettings.NameColor = v end)
+    local EspWeapTgl = mkToggle(EspBox, "WeaponESP", "ESP_Weapon", false, function(v) espSettings.Weapon = v end)
+    mkColor(EspWeapTgl, "ESP_Weapon_Color", espSettings.WeaponColor, function(v) espSettings.WeaponColor = v end)
 
-mkToggle(TeamEspBox, "HP Bar", "TeamESP_HP", false, function(v) teamEspSettings.HP = v end)
+    local EspAmmoTgl = mkToggle(EspBox, "AmmoESP", "ESP_Ammo", false, function(v) espSettings.Ammo = v end)
+    mkColor(EspAmmoTgl, "ESP_Ammo_Color", espSettings.AmmoColor, function(v) espSettings.AmmoColor = v end)
 
-local TEspTracerTgl = mkToggle(TeamEspBox, "Tracer", "TeamESP_Tracer", false, function(v) teamEspSettings.Tracer = v end)
-mkColor(TEspTracerTgl, "TeamESP_Tracer_Color", teamEspSettings.TracerColor, function(v) teamEspSettings.TracerColor = v end)
+    local espRankTgl = mkToggle(EspBox, "RankESP", "ESP_Rank", false, function(v) espSettings.Rank = v end)
+
+    local EspKatanaTgl = mkToggle(EspBox, "KatanaESP", "ESP_Katana", false, function(v)
+        espSettings.Katana = v
+        if v and getgenv()._ALSL_EnsureParticleHook then getgenv()._ALSL_EnsureParticleHook() end
+    end)
+    mkColor(EspKatanaTgl, "ESP_Katana_Color", espSettings.KatanaColor, function(v) espSettings.KatanaColor = v end)
+
+    local EspBoneTgl = mkToggle(EspBox, "BoneESP", "ESP_Bone", false, function(v) espSettings.Bone = v end)
+    mkColor(EspBoneTgl, "ESP_Bone_Color", espSettings.BoneColor, function(v) espSettings.BoneColor = v end)
+
+    local EspTracerTgl = mkToggle(EspBox, "TracerESP", "ESP_Tracer", false, function(v) espSettings.Tracer = v end)
+    mkColor(EspTracerTgl, "ESP_Tracer_Color", espSettings.TracerColor, function(v) espSettings.TracerColor = v end)
+
+    local EspNameTgl = mkToggle(EspBox, "NameESP", "ESP_Name", false, function(v) espSettings.Name = v end)
+    mkColor(EspNameTgl, "ESP_Name_Color", espSettings.NameColor, function(v) espSettings.NameColor = v end)
+    mkColor(EspNameTgl, "ESP_TextStroke_Color", espSettings.TextStrokeColor, function(v) espSettings.TextStrokeColor = v end)
+
+    local EspHpTgl = mkToggle(EspBox, "HP Bar", "ESP_HP", false, function(v) espSettings.HP = v end)
+    mkColor(EspHpTgl, "ESP_HP_Color", espSettings.HPColor, function(v) espSettings.HPColor = v end)
+
+    local espTeamChkTgl = mkToggle(EspBox, "Team Check", "ESP_TeamCheck", false, function(v) getgenv().ESPSettings_TeamCheck = v end)
+
+    local EspWallTgl = mkToggle(EspBox, "Wall ESP", "WallESP_Enabled", false, function(v)
+        espSettings.WallESP = v
+        if not v then
+            for _, p in pairs(Players:GetPlayers()) do
+                clearHighlight(p)
+            end
+        end
+        espWallDep.sync()
+    end)
+    mkColor(EspWallTgl, "WallESP_WallColor", espSettings.WallESPColor, function(v) espSettings.WallESPColor = v end)
+    mkColor(EspWallTgl, "WallESP_NoWallColor", espSettings.WallESPNoWallColor, function(v) espSettings.WallESPNoWallColor = v end)
+    espWallDep:add(mkSlider(EspBox, "Wall ESP Transparency", "WallESP_Transparency", 0, 100, 1, 50, function(v) espSettings.WallESPTransparency = v / 100 end))
+
+    espDep:add(
+        espDiv1, EspBoxTgl, espBoxTypeLbl, EspBoxFillTgl,
+        EspDistTgl, EspWeapTgl, EspAmmoTgl, espRankTgl,
+        EspKatanaTgl, EspBoneTgl, EspTracerTgl, EspNameTgl,
+        EspHpTgl, espTeamChkTgl, EspWallTgl
+    )
+
+    tespDep = makeDepGroup(function() return teamEspSettings.Enabled end)
+    local tespDiv1 = TeamEspBox:CreateDivider()
+    local TEspBoxTgl = mkToggle(TeamEspBox, "Box", "TeamESP_Box", true, function(v) teamEspSettings.Box = v end)
+    mkColor(TEspBoxTgl, "TeamESP_Box_Color", teamEspSettings.BoxColor, function(v) teamEspSettings.BoxColor = v end)
+    local _, tespBoxTypeLbl = mkDropdown(TeamEspBox, "Box Type", "TeamESP_BoxTypeLbl", "TeamESP_Box_Type", { "Full", "Corner" }, "Full", function(v) teamEspSettings.BoxType = v end)
+
+    local TEspNameTgl = mkToggle(TeamEspBox, "Name", "TeamESP_Name", true, function(v) teamEspSettings.Name = v end)
+    mkColor(TEspNameTgl, "TeamESP_Name_Color", teamEspSettings.NameColor, function(v) teamEspSettings.NameColor = v end)
+
+    local tespHpTgl = mkToggle(TeamEspBox, "HP Bar", "TeamESP_HP", false, function(v) teamEspSettings.HP = v end)
+
+    local TEspTracerTgl = mkToggle(TeamEspBox, "Tracer", "TeamESP_Tracer", false, function(v) teamEspSettings.Tracer = v end)
+    mkColor(TEspTracerTgl, "TeamESP_Tracer_Color", teamEspSettings.TracerColor, function(v) teamEspSettings.TracerColor = v end)
+    tespDep:add(tespDiv1, TEspBoxTgl, tespBoxTypeLbl, TEspNameTgl, tespHpTgl, TEspTracerTgl)
+end
 
 -- ========== RESOLUTION (VISUALS) ==========
 do
     local resEnabled = false
     local resRatio = 0.65
-    mkToggle(ResBox, "Enabled", "VIS_ResEnabled", false, function(v) resEnabled = v end)
-    mkSlider(ResBox, "Resolution", "VIS_ResRatio", 0.1, 1.5, 0.01, 0.65, function(v) resRatio = v end)
+    local resDep = makeDepGroup(function() return resEnabled end)
+    mkToggle(ResBox, "Enabled", "VIS_ResEnabled", false, function(v)
+        resEnabled = v
+        resDep.sync()
+    end)
+    local resSlider = mkSlider(ResBox, "Resolution", "VIS_ResRatio", 0.1, 1.5, 0.01, 0.65, function(v) resRatio = v end)
+    resDep:add(resSlider)
     _conns[#_conns + 1] = RunService.RenderStepped:Connect(function()
         if not resEnabled then return end
         local cam = workspace.CurrentCamera
@@ -2704,29 +2977,39 @@ do
         end
     end)
 
-    createBindFeature(
-        GunModsBox,
-        "GM",
-        "Gun Mods",
-        function() return getgenv().RageSettings.Enabled end,
-        function(v)
+    do
+        local gmDep = makeDepGroup(function() return getgenv().RageSettings.Enabled end)
+        local gmKatanaDep = makeDepGroup(function() return getgenv().RageSettings.Enabled and getgenv().RageSettings.AntiKatana end)
+
+        mkToggle(GunModsBox, "Enabled", "GM_Enabled", false, function(v)
             getgenv().RageSettings.Enabled = v
             UpdateWeaponMods()
-        end
-    )
-    GunModsBox:CreateDivider()
-    mkToggle(GunModsBox, "No Spread", "GunMods_NoSpread", false, function(v) getgenv().RageSettings.NoSpread = v end)
-    mkToggle(GunModsBox, "No Recoil", "GunMods_NoRecoil", false, function(v) getgenv().RageSettings.NoRecoil = v end)
-    mkToggle(GunModsBox, "Rapid Fire", "GunMods_RapidFire", false, function(v) getgenv().RageSettings.RapidFire = v end)
-    mkToggle(GunModsBox, "Equip Faster", "GunMods_EquipFaster", false, function(v)
-        getgenv().RageSettings.EquipFaster = v
-        UpdateWeaponMods()
-    end)
-    mkToggle(GunModsBox, "Anti Katana", "GunMods_AntiKatana", false, function(v) getgenv().RageSettings.AntiKatana = v end)
-    mkSlider(GunModsBox, "Anti Katana Delay (sec)", "GunMods_AntiKatanaDelay", 0.0, 1.0, 0.01, 0.0, function(v)
-        getgenv().RageSettings.AntiKatanaDelay = v
-    end)
-    mkToggle(GunModsBox, "Instant Scope", "GunMods_InstantScope", false, function(v) getgenv().RageSettings.InstantScope = v end)
+            gmDep.sync()
+            gmKatanaDep.sync()
+        end)
+        local gmDiv1 = GunModsBox:CreateDivider()
+        gmDep:add(
+            gmDiv1,
+            mkToggle(GunModsBox, "No Spread", "GunMods_NoSpread", false, function(v) getgenv().RageSettings.NoSpread = v end),
+            mkToggle(GunModsBox, "No Recoil", "GunMods_NoRecoil", false, function(v) getgenv().RageSettings.NoRecoil = v end),
+            mkToggle(GunModsBox, "Rapid Fire", "GunMods_RapidFire", false, function(v) getgenv().RageSettings.RapidFire = v end),
+            mkToggle(GunModsBox, "Equip Faster", "GunMods_EquipFaster", false, function(v)
+                getgenv().RageSettings.EquipFaster = v
+                UpdateWeaponMods()
+            end),
+            mkToggle(GunModsBox, "Anti Katana", "GunMods_AntiKatana", false, function(v)
+                getgenv().RageSettings.AntiKatana = v
+                if v and getgenv()._ALSL_EnsureParticleHook then getgenv()._ALSL_EnsureParticleHook() end
+                gmKatanaDep.sync()
+            end)
+        )
+        gmKatanaDep:add(mkSlider(GunModsBox, "Anti Katana Delay (sec)", "GunMods_AntiKatanaDelay", 0.0, 1.0, 0.01, 0.0, function(v)
+            getgenv().RageSettings.AntiKatanaDelay = v
+        end))
+        gmDep:add(
+            mkToggle(GunModsBox, "Instant Scope", "GunMods_InstantScope", false, function(v) getgenv().RageSettings.InstantScope = v end)
+        )
+    end
 
     local cameraControllerCache = CameraController
     _conns[#_conns + 1] = RunService.RenderStepped:Connect(function()
@@ -2761,25 +3044,6 @@ do
     local AutoLoadout_ItemLibrary = nil
     local AutoLoadout_FighterController = FighterController
     local AutoLoadout_DuelController = nil
-
-    pcall(function()
-        local Modules = ReplicatedStorage:FindFirstChild("Modules")
-        if Modules and Modules:FindFirstChild("ItemLibrary") then
-            AutoLoadout_ItemLibrary = require(Modules.ItemLibrary)
-        end
-    end)
-    pcall(function()
-        local ps = lp:FindFirstChild("PlayerScripts")
-        local Controllers = ps and ps:FindFirstChild("Controllers")
-        if Controllers then
-            if not AutoLoadout_FighterController and Controllers:FindFirstChild("FighterController") then
-                AutoLoadout_FighterController = require(Controllers.FighterController)
-            end
-            if Controllers:FindFirstChild("DuelController") then
-                AutoLoadout_DuelController = require(Controllers.DuelController)
-            end
-        end
-    end)
 
     local function refreshWeapons()
         _fixId()
@@ -2847,36 +3111,30 @@ do
         _fixId()
     end
 
-    refreshWeapons()
-
     local enforceAutoLoadout
-    createBindFeature(
-        AutoWeponBox,
-        "AW",
-        "AutoWepon",
-        function() return autoLoadoutEnabled end,
-        function(v)
-            autoLoadoutEnabled = v
-            if v and enforceAutoLoadout then
-                enforceAutoLoadout()
-            end
+    local awDep = makeDepGroup(function() return autoLoadoutEnabled end)
+    mkToggle(AutoWeponBox, "Enabled", "AW_Enabled", false, function(v)
+        autoLoadoutEnabled = v
+        if v and enforceAutoLoadout then
+            enforceAutoLoadout()
         end
-    )
-    AutoWeponBox:CreateDivider()
+        awDep.sync()
+    end)
+    local awDiv1 = AutoWeponBox:CreateDivider()
 
-    local list1 = (WeaponLists[1] and #WeaponLists[1] > 0 and WeaponLists[1]) or { "None" }
-    local list2 = (WeaponLists[2] and #WeaponLists[2] > 0 and WeaponLists[2]) or { "None" }
-    local list3 = (WeaponLists[3] and #WeaponLists[3] > 0 and WeaponLists[3]) or { "None" }
-    local list4 = (WeaponLists[4] and #WeaponLists[4] > 0 and WeaponLists[4]) or { "None" }
-    ChosenWeapons[1] = ChosenWeapons[1] or list1[1]
-    ChosenWeapons[2] = ChosenWeapons[2] or list2[1]
-    ChosenWeapons[3] = ChosenWeapons[3] or list3[1]
-    ChosenWeapons[4] = ChosenWeapons[4] or list4[1]
+    local list1 = { "None" }
+    local list2 = { "None" }
+    local list3 = { "None" }
+    local list4 = { "None" }
+    ChosenWeapons[1] = "None"
+    ChosenWeapons[2] = "None"
+    ChosenWeapons[3] = "None"
+    ChosenWeapons[4] = "None"
 
-    local PriDropObj = mkDropdown(AutoWeponBox, "Primary", "AW_PriLbl", "PriDrop", list1, ChosenWeapons[1], function(v) ChosenWeapons[1] = v end)
-    local SecDropObj = mkDropdown(AutoWeponBox, "Secondary", "AW_SecLbl", "SecDrop", list2, ChosenWeapons[2], function(v) ChosenWeapons[2] = v end)
-    local MelDropObj = mkDropdown(AutoWeponBox, "Melee", "AW_MelLbl", "MelDrop", list3, ChosenWeapons[3], function(v) ChosenWeapons[3] = v end)
-    local UtiDropObj = mkDropdown(AutoWeponBox, "Utility", "AW_UtiLbl", "UtiDrop", list4, ChosenWeapons[4], function(v) ChosenWeapons[4] = v end)
+    local PriDropObj, PriLblObj = mkDropdown(AutoWeponBox, "Primary", "AW_PriLbl", "PriDrop", list1, ChosenWeapons[1], function(v) ChosenWeapons[1] = v end)
+    local SecDropObj, SecLblObj = mkDropdown(AutoWeponBox, "Secondary", "AW_SecLbl", "SecDrop", list2, ChosenWeapons[2], function(v) ChosenWeapons[2] = v end)
+    local MelDropObj, MelLblObj = mkDropdown(AutoWeponBox, "Melee", "AW_MelLbl", "MelDrop", list3, ChosenWeapons[3], function(v) ChosenWeapons[3] = v end)
+    local UtiDropObj, UtiLblObj = mkDropdown(AutoWeponBox, "Utility", "AW_UtiLbl", "UtiDrop", list4, ChosenWeapons[4], function(v) ChosenWeapons[4] = v end)
 
     local dropObjs = { PriDropObj, SecDropObj, MelDropObj, UtiDropObj }
     local dropIds  = { "PriDrop", "SecDrop", "MelDrop", "UtiDrop" }
@@ -2917,13 +3175,15 @@ do
         end
     end
 
-    AutoWeponBox:CreateButton({
+    local awRefreshBtn = AutoWeponBox:CreateButton({
         Name = "Refresh Weapons Data",
+        Style = 2,
         Callback = function()
             refreshWeapons()
             updateWeaponLabels(true)
         end,
     }, "AW_RefreshBtn")
+    awDep:add(awDiv1, PriLblObj, SecLblObj, MelLblObj, UtiLblObj, awRefreshBtn)
 
     local lastAutoLoadoutTime = 0
     local function triggerAutoLoadout()
@@ -2981,13 +3241,19 @@ do
         end
 
         local PlayerGui = lp:WaitForChild("PlayerGui")
-        _conns[#_conns + 1] = PlayerGui.DescendantAdded:Connect(hideExpectedUI)
-        task.spawn(function()
-            for i, desc in ipairs(PlayerGui:GetDescendants()) do
-                hideExpectedUI(desc)
-                if i % 300 == 0 then task.wait() end
+        local function scanTop(guiObj)
+            hideExpectedUI(guiObj)
+            if guiObj:IsA("ScreenGui") then
+                for _, sub in ipairs(guiObj:GetChildren()) do
+                    hideExpectedUI(sub)
+                end
+                _conns[#_conns + 1] = guiObj.ChildAdded:Connect(hideExpectedUI)
             end
-        end)
+        end
+        _conns[#_conns + 1] = PlayerGui.ChildAdded:Connect(scanTop)
+        for _, child in ipairs(PlayerGui:GetChildren()) do
+            scanTop(child)
+        end
 
         local function attachToFighter()
             if AutoLoadout_FighterController and AutoLoadout_FighterController.LocalFighter and type(AutoLoadout_FighterController.LocalFighter.GetPropertyChangedSignal) == "function" then
@@ -3011,22 +3277,22 @@ do
 
     task.spawn(function()
         pcall(function()
-            local Modules = ReplicatedStorage and ReplicatedStorage:WaitForChild("Modules", 10)
-            local il = Modules and Modules:WaitForChild("ItemLibrary", 10)
+            local Modules = ReplicatedStorage and (ReplicatedStorage:FindFirstChild("Modules") or ReplicatedStorage:WaitForChild("Modules", 5))
+            local il = Modules and (Modules:FindFirstChild("ItemLibrary") or Modules:WaitForChild("ItemLibrary", 5))
             if il then AutoLoadout_ItemLibrary = require(il) end
-            local playerScripts = lp and lp:WaitForChild("PlayerScripts", 10)
-            local Controllers = playerScripts and playerScripts:WaitForChild("Controllers", 10)
+            local playerScripts = lp and (lp:FindFirstChild("PlayerScripts") or lp:WaitForChild("PlayerScripts", 5))
+            local Controllers = playerScripts and (playerScripts:FindFirstChild("Controllers") or playerScripts:WaitForChild("Controllers", 5))
             if Controllers then
-                local fc = Controllers:WaitForChild("FighterController", 10)
+                local fc = Controllers:FindFirstChild("FighterController") or Controllers:WaitForChild("FighterController", 5)
                 if fc then AutoLoadout_FighterController = require(fc) end
-                local dc = Controllers:WaitForChild("DuelController", 10)
+                local dc = Controllers:FindFirstChild("DuelController") or Controllers:WaitForChild("DuelController", 5)
                 if dc then AutoLoadout_DuelController = require(dc) end
             end
         end)
-
-        task.wait(1)
+        _fixId()
+        task.wait(0.35)
         refreshWeapons()
-        updateWeaponLabels()
+        updateWeaponLabels(true)
         if autoLoadoutEnabled and enforceAutoLoadout then
             enforceAutoLoadout()
         end
@@ -3434,35 +3700,52 @@ do
         if wn then _reloadViewModel(wn) end
     end
 
+    local _uaRefreshQueued = false
+    local _uaPendingExtra = {}
+    local _uaLastEnabledForInv = nil
     local function _refreshAllUnlockAll(extraWeapons)
         if not _uaInitialized then return end
-        _triggerDataChanged("CosmeticInventory")
-        _triggerDataChanged("FavoritedCosmetics")
-        _triggerDataChanged("WeaponInventory")
-        _triggerDataChanged("WeaponData")
-        _cosmeticsSelectionScene()
-        _equipmentScene()
-        local seen = {}
         if type(extraWeapons) == "table" then
             for wn in pairs(extraWeapons) do
+                _uaPendingExtra[wn] = true
+            end
+        end
+        if _uaRefreshQueued then return end
+        _uaRefreshQueued = true
+        task.defer(function()
+            _uaRefreshQueued = false
+            if not _uaInitialized then return end
+            local batchExtra = _uaPendingExtra
+            _uaPendingExtra = {}
+            if _uaLastEnabledForInv ~= ua.enabled then
+                _uaLastEnabledForInv = ua.enabled
+                _triggerDataChanged("CosmeticInventory")
+                _cosmeticsSelectionScene()
+            end
+            _triggerDataChanged("FavoritedCosmetics")
+            _triggerDataChanged("WeaponInventory")
+            _triggerDataChanged("WeaponData")
+            _equipmentScene()
+            local seen = {}
+            for wn in pairs(batchExtra) do
                 if not seen[wn] then
                     seen[wn] = true
                     _reloadViewModel(wn)
                 end
             end
-        end
-        for wn in pairs(_eq) do
-            if not seen[wn] then
-                seen[wn] = true
-                _reloadViewModel(wn)
+            for wn in pairs(_eq) do
+                if not seen[wn] then
+                    seen[wn] = true
+                    _reloadViewModel(wn)
+                end
             end
-        end
-        for wn in pairs(_vmRestoreDatas) do
-            if not seen[wn] then
-                seen[wn] = true
-                _reloadViewModel(wn)
+            for wn in pairs(_vmRestoreDatas) do
+                if not seen[wn] then
+                    seen[wn] = true
+                    _reloadViewModel(wn)
+                end
             end
-        end
+        end)
     end
 
     local function _pushItemChoiceFromUI()
@@ -3647,31 +3930,31 @@ do
         _uaInitializing = true
 
         task.spawn(function()
-            local _pscripts = _lp and _lp:WaitForChild("PlayerScripts", 10)
-            local _ctrl = _pscripts and _pscripts:WaitForChild("Controllers", 10)
-            local _pmods = _pscripts and _pscripts:WaitForChild("Modules", 10)
-            local _mods = _rs and _rs:WaitForChild("Modules", 10)
+            local _pscripts = _lp and (_lp:FindFirstChild("PlayerScripts") or _lp:WaitForChild("PlayerScripts", 5))
+            local _ctrl = _pscripts and (_pscripts:FindFirstChild("Controllers") or _pscripts:WaitForChild("Controllers", 5))
+            local _pmods = _pscripts and (_pscripts:FindFirstChild("Modules") or _pscripts:WaitForChild("Modules", 5))
+            local _mods = _rs and (_rs:FindFirstChild("Modules") or _rs:WaitForChild("Modules", 5))
 
-            pcall(function() if _mods then _enumLib = _uaRequire(_mods:WaitForChild("EnumLibrary", 10)) end end)
+            pcall(function() if _mods then local m = _mods:FindFirstChild("EnumLibrary") or _mods:WaitForChild("EnumLibrary", 3); if m then _enumLib = _uaRequire(m) end end end)
             if _enumLib then pcall(function() _enumLib:WaitForEnumBuilder() end) end
             _toEnumTbl = _enumLib and rawget(_enumLib, "_to_enum")
 
-            pcall(function() if _mods then _cosLib = _uaRequire(_mods:WaitForChild("CosmeticLibrary", 10)) end end)
-            pcall(function() if _mods then _itmLib = _uaRequire(_mods:WaitForChild("ItemLibrary", 10)) end end)
-            pcall(function() if _mods then _datUtil = _uaRequire(_mods:WaitForChild("PlayerDataUtility", 10)) end end)
-            pcall(function() if _ctrl then _datCtrl = _uaRequire(_ctrl:WaitForChild("PlayerDataController", 10)) end end)
-            pcall(function() if _ctrl then _fightCtrl = FighterController or _uaRequire(_ctrl:WaitForChild("FighterController", 10)) end end)
+            pcall(function() if _mods then local m = _mods:FindFirstChild("CosmeticLibrary") or _mods:WaitForChild("CosmeticLibrary", 3); if m then _cosLib = _uaRequire(m) end end end)
+            pcall(function() if _mods then local m = _mods:FindFirstChild("ItemLibrary") or _mods:WaitForChild("ItemLibrary", 3); if m then _itmLib = _uaRequire(m) end end end)
+            pcall(function() if _mods then local m = _mods:FindFirstChild("PlayerDataUtility") or _mods:WaitForChild("PlayerDataUtility", 3); if m then _datUtil = _uaRequire(m) end end end)
+            pcall(function() if _ctrl then local m = _ctrl:FindFirstChild("PlayerDataController") or _ctrl:WaitForChild("PlayerDataController", 3); if m then _datCtrl = _uaRequire(m) end end end)
+            pcall(function() if _ctrl then _fightCtrl = FighterController or _uaRequire(_ctrl:FindFirstChild("FighterController") or _ctrl:WaitForChild("FighterController", 3)) end end)
 
             local _uiFolder = _pmods and _pmods:FindFirstChild("UserInterface")
-            pcall(function() if _uiFolder then _equipment = _uaRequire(_uiFolder:WaitForChild("Equipment", 5)) end end)
-            pcall(function() if _uiFolder then _lobby = _uaRequire(_uiFolder:WaitForChild("Lobby", 5)) end end)
-            pcall(function() if _pmods then _cosmeticSlot = _uaRequire(_pmods:WaitForChild("CosmeticSlot", 5)) end end)
-            pcall(function() if _pmods then _cosmeticViewportFrame = _uaRequire(_pmods:WaitForChild("CosmeticViewportFrame", 5)) end end)
+            pcall(function() if _uiFolder then local m = _uiFolder:FindFirstChild("Equipment") or _uiFolder:WaitForChild("Equipment", 1.5); if m then _equipment = _uaRequire(m) end end end)
+            pcall(function() if _uiFolder then local m = _uiFolder:FindFirstChild("Lobby") or _uiFolder:WaitForChild("Lobby", 1.5); if m then _lobby = _uaRequire(m) end end end)
+            pcall(function() if _pmods then local m = _pmods:FindFirstChild("CosmeticSlot") or _pmods:WaitForChild("CosmeticSlot", 1.5); if m then _cosmeticSlot = _uaRequire(m) end end end)
+            pcall(function() if _pmods then local m = _pmods:FindFirstChild("CosmeticViewportFrame") or _pmods:WaitForChild("CosmeticViewportFrame", 1.5); if m then _cosmeticViewportFrame = _uaRequire(m) end end end)
 
             local _crc = _pmods and _pmods:FindFirstChild("ClientReplicatedClasses")
-            pcall(function() if _crc then _clientEntity = _uaRequire(_crc:WaitForChild("ClientEntity", 5)) end end)
-            pcall(function() if _crc then _clientItem = _uaRequire(_crc.ClientFighter:WaitForChild("ClientItem", 5)) end end)
-            pcall(function() if _crc then _clientViewModel = _uaRequire(_crc.ClientFighter.ClientItem:WaitForChild("ClientViewModel", 5)) end end)
+            pcall(function() if _crc then local m = _crc:FindFirstChild("ClientEntity") or _crc:WaitForChild("ClientEntity", 3); if m then _clientEntity = _uaRequire(m) end end end)
+            pcall(function() if _crc and _crc:FindFirstChild("ClientFighter") then local m = _crc.ClientFighter:FindFirstChild("ClientItem") or _crc.ClientFighter:WaitForChild("ClientItem", 3); if m then _clientItem = _uaRequire(m) end end end)
+            pcall(function() if _crc and _crc:FindFirstChild("ClientFighter") and _crc.ClientFighter:FindFirstChild("ClientItem") then local m = _crc.ClientFighter.ClientItem:FindFirstChild("ClientViewModel") or _crc.ClientFighter.ClientItem:WaitForChild("ClientViewModel", 3); if m then _clientViewModel = _uaRequire(m) end end end)
 
             if _cosLib then
                 for _, fnName in ipairs({ "OwnsCosmeticNormally", "OwnsCosmeticUniversally", "OwnsCosmeticForWeapon", "OwnsCosmetic" }) do
@@ -4108,7 +4391,10 @@ do
                                 _cloneByPlayer[plr] = nil
                             end
                         end)
-                        if plr.Character then _cachePlayerCharacter(plr, plr.Character) end
+                        if plr.Character then
+                            _cachePlayerCharacter(plr, plr.Character)
+                            task.wait()
+                        end
                     end
                 end
                 _conns[#_conns + 1] = _plrs.PlayerAdded:Connect(function(plr)
@@ -4270,13 +4556,7 @@ do
         end
     end
 
-    createBindFeature(
-        UnlockAllBox,
-        "UA",
-        "Unlock All",
-        function() return ua.enabled end,
-        setUnlockAllEnabled
-    )
+    mkToggle(UnlockAllBox, "Enabled", "UA_Enabled", false, setUnlockAllEnabled)
 
     _cfgItems["UnlockAll_State"] = {
         kind = "table",
@@ -4423,7 +4703,7 @@ do
         stopNoclip()
     end
 
-    createBindFeature(
+    local flyBindEntry = createBindFeature(
         FlyBox,
         "FLY",
         "Fly",
@@ -4432,8 +4712,8 @@ do
             if v then startFly() else stopFly() end
         end
     )
-    FlyBox:CreateDivider()
-    mkSlider(FlyBox, "Fly Speed", "FlySpeedSlider", 1, 50000, 1, 70, function(value)
+    local flyDiv1 = FlyBox:CreateDivider()
+    local flySpeedSlider = mkSlider(FlyBox, "Fly Speed", "FlySpeedSlider", 1, 50000, 1, 70, function(value)
         flySpeed = value
         if flyEnabled and bodyVelocity then
             local char = lp.Character
@@ -4445,6 +4725,7 @@ do
             end
         end
     end)
+    flyBindEntry.depGroup:add(flyDiv1, flySpeedSlider)
 
     createBindFeature(
         NoclipBox,
@@ -4468,8 +4749,16 @@ do
     end)
 end
 
+getgenv()._ALSL_BatchDepSync = false
+syncAllDeps()
+if Starlight and Starlight.Instance then
+    Starlight.Instance.Enabled = true
+end
+getgenv()._ALSL_FastUI = false
+getgenv()._ALSL_DeferEnable = false
+
 if _runAutoLoad then
-    task.delay(0.15, _runAutoLoad)
+    task.defer(_runAutoLoad)
 end
 
 getgenv()._AimLockSL_Cleanup = function()
