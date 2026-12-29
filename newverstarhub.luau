@@ -21,26 +21,6 @@ local lp = Players.LocalPlayer or Players.PlayerAdded:Wait()
 -- ========== LOAD STARLIGHT ==========
 local Starlight = nil
 do
-    local _t0 = os.clock()
-    local _tPrev = _t0
-    local _prof = {}
-    local function _mark(tag)
-        local now = os.clock()
-        _prof[#_prof + 1] = string.format("%s=%.3fs (total=%.3fs)", tag, now - _tPrev, now - _t0)
-        _tPrev = now
-    end
-    getgenv()._ALSL_Mark = _mark
-    getgenv()._ALSL_DumpProf = function()
-        if type(writefile) == "function" then
-            pcall(function()
-                if type(isfolder) == "function" and type(makefolder) == "function" and not isfolder("AimLock_Starlight") then
-                    makefolder("AimLock_Starlight")
-                end
-                writefile("AimLock_Starlight/startup_time.txt", table.concat(_prof, "\n"))
-            end)
-        end
-    end
-
     getgenv()._ALSL_DeferEnable = true
     getgenv()._ALSL_FastUI = true
     getgenv()._ALSL_BatchDepSync = true
@@ -215,13 +195,10 @@ local Instance, UDim2, UDim, Vector2, Vector3, Color3, ColorSequence, ColorSeque
             end)
         end
     end
-    _mark("sl_src")
 
     local fn = loadstring(src)
-    _mark("sl_compile")
     if not fn then return end
     local okSL, resSL = pcall(fn)
-    _mark("sl_exec_getobjects")
     if not okSL then return end
     Starlight = resSL
 end
@@ -3438,8 +3415,6 @@ do
         if autoLoadoutEnabled and enforceAutoLoadout then
             enforceAutoLoadout()
         end
-        if getgenv()._ALSL_Mark then getgenv()._ALSL_Mark("autowepon_init") end
-        if getgenv()._ALSL_DumpProf then getgenv()._ALSL_DumpProf() end
     end)
 
     _conns[#_conns + 1] = lp.CharacterAdded:Connect(function()
@@ -4679,7 +4654,6 @@ local _uaCleanup = nil
 
             _uaInitialized = true
             _uaInitializing = false
-            if getgenv()._ALSL_Mark then getgenv()._ALSL_Mark("ua_init_done") end
 
             if _pendingConfigState then
                 _applyDecodedState(_pendingConfigState)
@@ -4688,8 +4662,6 @@ local _uaCleanup = nil
                 _refreshAllUnlockAll()
             end
             if onReady then onReady() end
-            if getgenv()._ALSL_Mark then getgenv()._ALSL_Mark("ua_ready") end
-            if getgenv()._ALSL_DumpProf then getgenv()._ALSL_DumpProf() end
         end)
     end
 
@@ -4905,22 +4877,15 @@ do
 end
 
 getgenv()._ALSL_BatchDepSync = false
-if getgenv()._ALSL_Mark then getgenv()._ALSL_Mark("ui_build") end
 syncAllDeps()
 if Starlight and Starlight.Instance then
     Starlight.Instance.Enabled = true
 end
 getgenv()._ALSL_FastUI = false
 getgenv()._ALSL_DeferEnable = false
-if getgenv()._ALSL_Mark then getgenv()._ALSL_Mark("ui_enable") end
-if getgenv()._ALSL_DumpProf then getgenv()._ALSL_DumpProf() end
 
 if _runAutoLoad then
-    task.defer(function()
-        _runAutoLoad()
-        if getgenv()._ALSL_Mark then getgenv()._ALSL_Mark("autoload") end
-        if getgenv()._ALSL_DumpProf then getgenv()._ALSL_DumpProf() end
-    end)
+    task.defer(_runAutoLoad)
 end
 
 getgenv()._AimLockSL_Cleanup = function()
