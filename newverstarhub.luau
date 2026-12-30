@@ -77,7 +77,7 @@ end
 -- ========== LOAD STARLIGHT ==========
 local Starlight = nil
 do
-    local src = getgenv()._ALSL_StarlightCleanSrc_v4
+    local src = getgenv()._ALSL_StarlightCleanSrc_v6
     if type(src) ~= "string" or #src < 1000 then
         local rawSrc = getgenv()._ALSL_StarlightSrc
         local cachePath = "AimLock_Starlight/starlight_src_cache.lua"
@@ -111,7 +111,7 @@ do
             'local Acrylic = isStudio and require%(ReplicatedStorage%.AcrylicBundled%)[%s\r\n]*or loadstring%(game:HttpGet%("https://raw%." %.%. website %.%. "/AcrylicModule%.luau"%)%)%(%)[%s\r\n]*Acrylic%.Init%(%)',
             'local Acrylic = { Init = function() end, AcrylicPaint = function() local f = Instance.new("Frame"); f.Name = "Acrylic"; f.Visible = false; f.BackgroundTransparency = 1; local function mk(n) local c = Instance.new("ImageLabel"); c.Name = n; c.Visible = false; c.BackgroundTransparency = 1; c.ImageTransparency = 1; c.Parent = f end; mk("shadow"); mk("tint"); mk("Noise"); return { Frame = f, Model = { Size = Vector3.new() }, AddParent = function() end } end }'
         )
-        src = src:gsub("repeat[%s\r\n]*if[%s\r\n]*StarlightUI%.Resources:FindFirstChild%(\"Build\"%).-until buildAttempts >= 2", "correctBuild = true")
+        src = src:gsub("repeat[%s\r\n]*if[%s\r\n]*StarlightUI%.Resources:FindFirstChild%(\"Build\"%).-until buildAttempts >= 2", 'correctBuild = true; pcall(function() local el = StarlightUI.MainWindow.Content.ContentMain.Elements; local tt = el:FindFirstChild("Tab_TEMPLATE"); if tt then tt.AutomaticCanvasSize = Enum.AutomaticSize.None; local sc = tt:FindFirstChild("ScrollingCollumnTemplate"); local gb = sc and sc:FindFirstChild("Groupbox_Style1"); local pc = gb and gb:FindFirstChild("PART_Content"); if pc then for _, ch in ipairs(pc:GetDescendants()) do if ch:IsA("GuiObject") and ch.AutomaticSize ~= Enum.AutomaticSize.None then if ch.Name == "DropdownHolder" and ch.Parent and ch.Parent.Name:find("Switch_") then ch.AutomaticSize = Enum.AutomaticSize.None elseif ch.Parent and ch.Parent.Name == "Value" and (ch.Name == "input" or ch.Name == "max") then ch.AutomaticSize = Enum.AutomaticSize.None end end end end end; local ht = el:FindFirstChild("HomeTab"); if ht then ht.Visible = false; ht.AutomaticCanvasSize = Enum.AutomaticSize.None end end)')
         src = src:gsub(
             "local function AddToolTip%(InfoStr, HoverInstance%)",
             'local function AddToolTip(InfoStr, HoverInstance) if true then return { Set = function() end, Destroy = function() end } end'
@@ -149,6 +149,34 @@ do
             'if not _alEmptyGb1 then _alEmptyGb1 = tabs["Tab_TEMPLATE"].ScrollingCollumnTemplate["Groupbox_Style1"]:Clone(); for _, _v in pairs(_alEmptyGb1.PART_Content:GetChildren()) do if _v.ClassName == "Frame" then _v:Destroy() end end end; Groupbox.Instance = _alEmptyGb1:Clone()'
         )
         src = src:gsub(
+            'Instances = {[%s\r\n]*Style1 = GroupboxTemplateInstance%["Button_TEMPLATE_Style1"%]:Clone%(%),[%s\r\n]*Style2 = GroupboxTemplateInstance%["Button_TEMPLATE_Style2"%]:Clone%(%),[%s\r\n]*}',
+            'Instances = (Element.Values.Style == 2) and { Style2 = GroupboxTemplateInstance["Button_TEMPLATE_Style2"]:Clone() } or { Style1 = GroupboxTemplateInstance["Button_TEMPLATE_Style1"]:Clone(), Style2 = GroupboxTemplateInstance["Button_TEMPLATE_Style2"]:Clone() }'
+        )
+        src = src:gsub(
+            'Instances = {[%s\r\n]*Style1 = GroupboxTemplateInstance%["Checkbox_TEMPLATE_Disabled"%]:Clone%(%),[%s\r\n]*Style2 = GroupboxTemplateInstance%["Switch_TEMPLATE_Disabled"%]:Clone%(%),[%s\r\n]*}',
+            'Instances = (Element.Values.Style == 2) and { Style2 = GroupboxTemplateInstance["Switch_TEMPLATE_Disabled"]:Clone() } or { Style1 = GroupboxTemplateInstance["Checkbox_TEMPLATE_Disabled"]:Clone(), Style2 = GroupboxTemplateInstance["Switch_TEMPLATE_Disabled"]:Clone() }'
+        )
+        src = src:gsub(
+            'Tween%(Instances%.Style1%.Checkbox, { BackgroundTransparency = 0 }%)[%s\r\n]*Tween%(Instances%.Style1%.Checkbox%.Icon, { ImageTransparency = 0 }%)',
+            'if Instances.Style1 then Tween(Instances.Style1.Checkbox, { BackgroundTransparency = 0 }) Tween(Instances.Style1.Checkbox.Icon, { ImageTransparency = 0 }) end'
+        )
+        src = src:gsub(
+            'Tween%(Instances%.Style1%.Checkbox, { BackgroundTransparency = 0%.9 }%)[%s\r\n]*Tween%(Instances%.Style1%.Checkbox%.Icon, { ImageTransparency = 1 }%)',
+            'if Instances.Style1 then Tween(Instances.Style1.Checkbox, { BackgroundTransparency = 0.9 }) Tween(Instances.Style1.Checkbox.Icon, { ImageTransparency = 1 }) end'
+        )
+        src = src:gsub(
+            'NestedElement%.Instances%[1%]%.Interact%.MouseButton1Click:Connect%(function%(%)[%s\r\n]*if NestedElement%.Instances%[2%]%.Visible then[%s\r\n]*close%(%)[%s\r\n]*else[%s\r\n]*NestedElement%.Instances%[2%]%.Visible = true[%s\r\n]*height = NestedElement%.Instances%[2%]%.List%.AbsoluteCanvasSize%.Y >= 175 and 175[%s\r\n]*or NestedElement%.Instances%[2%]%.List%.AbsoluteCanvasSize%.Y',
+            'local _ddBuilt = false; local _ddEnsure; NestedElement.Instances[1].Interact.MouseButton1Click:Connect(function() if NestedElement.Instances[2].Visible then close() else NestedElement.Instances[2].Visible = true; if _ddEnsure then _ddEnsure() end local _acy = NestedElement.Instances[2].List.AbsoluteCanvasSize.Y; if _acy <= 0 then _acy = #(NestedElement.Values.Options or {}) * 30 + 10 end; height = _acy >= 175 and 175 or _acy'
+        )
+        src = src:gsub(
+            'Refresh%(%)[%s\r\n]*NestedElement%.Instances%[2%]%.Size = UDim2%.fromOffset%([%s\r\n]*math%.ceil%(NestedElement%.Instances%[1%]%.AbsoluteSize%.X%),[%s\r\n]*NestedElement%.Instances%[2%]%.Size%.Y%.Offset[%s\r\n]*%)[%s\r\n]*NestedElement%.Instances%[2%]%.Position = UDim2%.fromOffset%([%s\r\n]*math%.ceil%(NestedElement%.Instances%[1%]%.AbsolutePosition%.X%),[%s\r\n]*math%.ceil%(NestedElement%.Instances%[1%]%.AbsolutePosition%.Y%) %+ %(135 / 2%) %+ 30[%s\r\n]*%)[%s\r\n]*local preoptions = NestedElement%.Values%.CurrentOption[%s\r\n]*NestedElement%.Values%.CurrentOption = {}[%s\r\n]*for i, v in pairs%(preoptions%) do[%s\r\n]*for _, optioninstance in pairs%(NestedElement%.Instances%[2%]%.List:GetChildren%(%)%) do[%s\r\n]*if optioninstance%.Name == "OPTION_" %.%. v then[%s\r\n]*ToggleOption%(optioninstance%)[%s\r\n]*end[%s\r\n]*end[%s\r\n]*end',
+            '_ddEnsure = function() if _ddBuilt then return end _ddBuilt = true; Refresh(); for _, _v in pairs(NestedElement.Values.CurrentOption or {}) do local _oi = NestedElement.Instances[2].List:FindFirstChild("OPTION_" .. tostring(_v)); if _oi then Activate(_oi) end end end; NestedElement.Instances[1].Header.Text = Table.Unpack(NestedElement.Values.CurrentOption or {}); NestedElement.Instances[1].Header.PlaceholderText = NestedElement.Values.Placeholder or "--"'
+        )
+        src = src:gsub(
+            'Refresh%(%)[%s\r\n]*local preoptions = table%.clone%(NestedElement%.Values%.CurrentOption or {}%)[%s\r\n]*NestedElement%.Values%.CurrentOption = {}[%s\r\n]*task%.delay%(1 / 60, function%(%).-NestedElement%.Instances%[1%]%.Header%.PlaceholderText = NestedElement%.Values%.Placeholder[%s\r\n]*or "%-%-"[%s\r\n]*end%)',
+            '_ddBuilt = false; NestedElement.Instances[1].Header.Text = Table.Unpack(NestedElement.Values.CurrentOption or {}); NestedElement.Instances[1].Header.PlaceholderText = NestedElement.Values.Placeholder or "--"'
+        )
+        src = src:gsub(
             "if input%.KeyCode == Enum%.KeyCode%[Starlight%.WindowKeybind%] then",
             "if not getgenv()._ALSL_PickingMenuKey and Starlight.WindowKeybind and Enum.KeyCode[Starlight.WindowKeybind] and input.KeyCode == Enum.KeyCode[Starlight.WindowKeybind] then"
         )
@@ -158,7 +186,7 @@ local cloneref = function(o) if typeof(o) == "Instance" and type(_al_cr) == "fun
 local _alEmptyTab, _alEmptyCol, _alEmptyGb1
 ]]
         src = _slHeader .. src
-        getgenv()._ALSL_StarlightCleanSrc_v4 = src
+        getgenv()._ALSL_StarlightCleanSrc_v6 = src
     end
 
     local fn = loadstring(src)
@@ -1646,19 +1674,117 @@ local MovementTab = TabSection:CreateTab({ Name = "Movement", Columns = 2 }, "Mo
 local MiscTab     = TabSection:CreateTab({ Name = "Misc", Columns = 2 }, "MiscTab")
 local SettingTab  = TabSection:CreateTab({ Name = "Setting", Columns = 2 }, "SettingTab")
 
+local _syncAllDepsRef = nil
+local _lazyTabQueues = {}
+local function makeLazyBox(tab, boxCfg, boxIdx)
+    local ops = {}
+    local realBox = nil
+    local boxProxy = {}
+    local function addOp(method, cfg, idx)
+        local proxy = { _isLazy = true, Values = cfg or {}, _real = nil, _children = {}, _onMountCbs = {} }
+        function proxy:Set(newCfg, ...)
+            if type(newCfg) == "table" then
+                for k, v in pairs(newCfg) do self.Values[k] = v end
+            end
+            if self._real and self._real.Set then
+                return self._real:Set(newCfg, ...)
+            end
+        end
+        function proxy:_onMount(fn)
+            if self._real then fn(self._real) else self._onMountCbs[#self._onMountCbs + 1] = fn end
+        end
+        function proxy:AddDropdown(ddCfg, ddIdx)
+            if self._real and self._real.AddDropdown then
+                return self._real:AddDropdown(ddCfg, ddIdx)
+            end
+            local child = { _isLazy = true, Values = ddCfg or {}, _real = nil }
+            function child:Set(newCfg, ...)
+                if type(newCfg) == "table" then
+                    for k, v in pairs(newCfg) do self.Values[k] = v end
+                end
+                if self._real and self._real.Set then
+                    return self._real:Set(newCfg, ...)
+                end
+            end
+            proxy._children[#proxy._children + 1] = { method = "AddDropdown", cfg = child.Values, idx = ddIdx, child = child }
+            return child
+        end
+        function proxy:AddColorPicker(cpCfg, cpIdx)
+            if self._real and self._real.AddColorPicker then
+                return self._real:AddColorPicker(cpCfg, cpIdx)
+            end
+            local child = { _isLazy = true, Values = cpCfg or {}, _real = nil }
+            function child:Set(newCfg, ...)
+                if type(newCfg) == "table" then
+                    for k, v in pairs(newCfg) do self.Values[k] = v end
+                end
+                if self._real and self._real.Set then
+                    return self._real:Set(newCfg, ...)
+                end
+            end
+            proxy._children[#proxy._children + 1] = { method = "AddColorPicker", cfg = child.Values, idx = cpIdx, child = child }
+            return child
+        end
+        ops[#ops + 1] = { method = method, idx = idx, proxy = proxy }
+        return proxy
+    end
+    for _, m in ipairs({ "CreateToggle", "CreateSlider", "CreateButton", "CreateLabel", "CreateInput", "CreateDivider" }) do
+        boxProxy[m] = function(_, cfg, idx)
+            if realBox then return realBox[m](realBox, cfg, idx) end
+            return addOp(m, cfg, idx)
+        end
+    end
+    local function mountBox()
+        if realBox then return end
+        realBox = tab:CreateGroupbox(boxCfg, boxIdx)
+        for _, op in ipairs(ops) do
+            local realObj = (op.method == "CreateDivider")
+                and realBox:CreateDivider()
+                or realBox[op.method](realBox, op.proxy.Values, op.idx)
+            op.proxy._real = realObj
+            op.proxy.Instance = realObj and realObj.Instance or nil
+            for _, ch in ipairs(op.proxy._children) do
+                local realChild = realObj[ch.method](realObj, ch.child.Values, ch.idx)
+                ch.child._real = realChild
+                ch.child.Instance = realChild and realChild.Instance or nil
+            end
+            for _, cb in ipairs(op.proxy._onMountCbs) do
+                cb(realObj)
+            end
+        end
+        if _syncAllDepsRef then _syncAllDepsRef() end
+    end
+    local q = _lazyTabQueues[tab]
+    if not q then
+        q = { mounted = false, fns = {} }
+        _lazyTabQueues[tab] = q
+        local btn = tab and tab.Instances and tab.Instances.Button
+        local inter = btn and btn:FindFirstChild("Interact")
+        if inter then
+            inter.MouseButton1Click:Connect(function()
+                if q.mounted then return end
+                q.mounted = true
+                for _, fn in ipairs(q.fns) do fn() end
+            end)
+        end
+    end
+    q.fns[#q.fns + 1] = mountBox
+    return boxProxy
+end
+
 local MainBox        = CombatTab:CreateGroupbox({ Name = "AimLock", Column = 1, Style = 1 }, "AL_Main")
 local FovBox         = CombatTab:CreateGroupbox({ Name = "FOV", Column = 2, Style = 1 }, "AL_Fov")
-local SilentBox      = SilentTab:CreateGroupbox({ Name = "Silent Aim", Column = 1, Style = 1 }, "SA_Main")
-local EspBox         = VisualsTab:CreateGroupbox({ Name = "ESP", Column = 1, Style = 1 }, "VIS_ESP")
-local TeamEspBox     = VisualsTab:CreateGroupbox({ Name = "Team ESP", Column = 2, Style = 1 }, "VIS_TeamESP")
-local ResBox         = VisualsTab:CreateGroupbox({ Name = "Resolution", Column = 2, Style = 1 }, "VIS_Res")
-local FlyBox         = MovementTab:CreateGroupbox({ Name = "Fly", Column = 1, Style = 1 }, "MOV_Fly")
-local NoclipBox      = MovementTab:CreateGroupbox({ Name = "Noclip", Column = 2, Style = 1 }, "MOV_Noclip")
-local GunModsBox     = MiscTab:CreateGroupbox({ Name = "Gun Mods", Column = 1, Style = 1 }, "MISC_GunMods")
-local UnlockAllBox   = MiscTab:CreateGroupbox({ Name = "Unlock All", Column = 1, Style = 1 }, "MISC_UnlockAll")
-local AutoWeponBox   = MiscTab:CreateGroupbox({ Name = "AutoWepon", Column = 2, Style = 1 }, "MISC_AutoWepon")
-local SettingMenuBox = SettingTab:CreateGroupbox({ Name = "Menu", Column = 1, Style = 1 }, "SET_Menu")
-local CfgBox         = SettingTab:CreateGroupbox({ Name = "Configuration", Column = 2, Style = 1 }, "SET_Cfg")
+local SilentBox      = makeLazyBox(SilentTab, { Name = "Silent Aim", Column = 1, Style = 1 }, "SA_Main")
+local EspBox         = makeLazyBox(VisualsTab, { Name = "ESP", Column = 1, Style = 1 }, "VIS_ESP")
+local TeamEspBox     = makeLazyBox(VisualsTab, { Name = "Team ESP", Column = 2, Style = 1 }, "VIS_TeamESP")
+local ResBox         = makeLazyBox(VisualsTab, { Name = "Resolution", Column = 2, Style = 1 }, "VIS_Res")
+local FlyBox         = makeLazyBox(MovementTab, { Name = "Fly", Column = 1, Style = 1 }, "MOV_Fly")
+local NoclipBox      = makeLazyBox(MovementTab, { Name = "Noclip", Column = 2, Style = 1 }, "MOV_Noclip")
+local GunModsBox     = makeLazyBox(MiscTab, { Name = "Gun Mods", Column = 1, Style = 1 }, "MISC_GunMods")
+local UnlockAllBox   = makeLazyBox(MiscTab, { Name = "Unlock All", Column = 1, Style = 1 }, "MISC_UnlockAll")
+local AutoWeponBox   = makeLazyBox(MiscTab, { Name = "AutoWepon", Column = 2, Style = 1 }, "MISC_AutoWepon")
+local SettingMenuBox = makeLazyBox(SettingTab, { Name = "Menu", Column = 1, Style = 1 }, "SET_Menu")
+local CfgBox         = makeLazyBox(SettingTab, { Name = "Configuration", Column = 2, Style = 1 }, "SET_Cfg")
 
 -- ========== CONFIG REGISTRY HELPERS ==========
 local _cfgItems = {}
@@ -1810,6 +1936,7 @@ local function syncAllDeps()
         grp.sync(true)
     end
 end
+_syncAllDepsRef = syncAllDeps
 
 local function mkColor(parentToggle, cpIdx, defCol, onChange)
     local val = defCol
@@ -1859,31 +1986,38 @@ local function mkColor(parentToggle, cpIdx, defCol, onChange)
         end
     end
 
-    local pInst = parentToggle and parentToggle.Instance
-    local container = pInst and pInst:FindFirstChild("ElementContainer")
-    if container then
-        local btn = Instance.new("TextButton")
-        btn.Name = "SWATCH_" .. cpIdx
-        btn.Size = UDim2.fromOffset(20, 20)
-        btn.BackgroundColor3 = val
-        btn.BorderSizePixel = 0
-        btn.Text = ""
-        btn.AutoButtonColor = false
-        btn.Parent = container
-        local cr = Instance.new("UICorner")
-        cr.CornerRadius = UDim.new(0, 5)
-        cr.Parent = btn
-        local st = Instance.new("UIStroke")
-        st.Color = Color3.fromRGB(65, 69, 77)
-        st.Thickness = 1
-        st.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-        st.Parent = btn
-        swatch = btn
-        btn.MouseButton1Click:Connect(function()
-            attachRealPicker(true)
-        end)
+    local function mountSwatch(realToggle)
+        local pInst = realToggle and realToggle.Instance
+        local container = pInst and pInst:FindFirstChild("ElementContainer")
+        if container then
+            local btn = Instance.new("TextButton")
+            btn.Name = "SWATCH_" .. cpIdx
+            btn.Size = UDim2.fromOffset(20, 20)
+            btn.BackgroundColor3 = val
+            btn.BorderSizePixel = 0
+            btn.Text = ""
+            btn.AutoButtonColor = false
+            btn.Parent = container
+            local cr = Instance.new("UICorner")
+            cr.CornerRadius = UDim.new(0, 5)
+            cr.Parent = btn
+            local st = Instance.new("UIStroke")
+            st.Color = Color3.fromRGB(65, 69, 77)
+            st.Thickness = 1
+            st.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+            st.Parent = btn
+            swatch = btn
+            btn.MouseButton1Click:Connect(function()
+                attachRealPicker(true)
+            end)
+        else
+            attachRealPicker(false)
+        end
+    end
+    if parentToggle and parentToggle._onMount then
+        parentToggle:_onMount(mountSwatch)
     else
-        attachRealPicker(false)
+        mountSwatch(parentToggle)
     end
 
     _cfgItems[cpIdx] = {
@@ -1996,6 +2130,9 @@ do
 end
 
 local function setButtonText(btnObj, txt)
+    if btnObj and btnObj.Values then
+        btnObj.Values.Name = txt
+    end
     local inst = btnObj and btnObj.Instance
     if inst then
         local bd = inst:FindFirstChild("PART_Backdrop")
