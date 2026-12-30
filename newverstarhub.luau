@@ -1,10 +1,37 @@
 if not game:IsLoaded() then game.Loaded:Wait() end
 
-local _si = setthreadidentity or set_thread_identity or setidentity or (syn and syn.set_thread_identity)
-local function _fixId()
-    if _si then pcall(_si, 8) end
+local _fixId = function() end
+local require = require
+do
+    if not getgenv()._KETY_OrigRequire then
+        getgenv()._KETY_OrigRequire = require
+    end
+    local _origRequire = getgenv()._KETY_OrigRequire
+    if not getgenv()._KETY_ReqCache then
+        getgenv()._KETY_ReqCache = {}
+    end
+    local _reqCache = getgenv()._KETY_ReqCache
+    local _si = setthreadidentity or set_thread_identity or setidentity or (syn and syn.set_thread_identity)
+    _fixId = function()
+        if _si then pcall(_si, 8) end
+    end
+    _fixId()
+    require = function(mod, ...)
+        if mod ~= nil and _reqCache[mod] ~= nil then
+            return _reqCache[mod]
+        end
+        _fixId()
+        local res = table.pack(pcall(_origRequire, mod, ...))
+        _fixId()
+        if not res[1] then
+            error(res[2], 2)
+        end
+        if mod ~= nil and res[2] ~= nil then
+            _reqCache[mod] = res[2]
+        end
+        return table.unpack(res, 2, res.n)
+    end
 end
-_fixId()
 
 if getgenv()._AimLockSL_Cleanup then
     pcall(getgenv()._AimLockSL_Cleanup)
@@ -17,6 +44,12 @@ local CoreGui = game:GetService("CoreGui")
 local HttpService = game:GetService("HttpService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local lp = Players.LocalPlayer or Players.PlayerAdded:Wait()
+do
+    local pg = lp:FindFirstChild("PlayerGui") or lp:WaitForChild("PlayerGui", 5)
+    if pg and pg:FindFirstChild("LoadingScreen") then
+        repeat task.wait(0.05) until not pg:FindFirstChild("LoadingScreen")
+    end
+end
 
 -- ========== LOAD STARLIGHT ==========
 local Starlight = nil
@@ -25,15 +58,15 @@ do
     getgenv()._ALSL_FastUI = true
     getgenv()._ALSL_BatchDepSync = true
 
-    local patchedCachePath = "AimLock_Starlight/starlight_patched_v11.lua"
-    local src = getgenv()._ALSL_StarlightPatchedSrc_v11
+    local patchedCachePath = "AimLock_Starlight/starlight_patched_v12.lua"
+    local src = getgenv()._ALSL_StarlightPatchedSrc_v12
     if (type(src) ~= "string" or #src < 1000) and type(isfile) == "function" and type(readfile) == "function" then
         local okF, ex = pcall(isfile, patchedCachePath)
         if okF and ex then
             local okR, cached = pcall(readfile, patchedCachePath)
             if okR and type(cached) == "string" and #cached > 10000 then
                 src = cached
-                getgenv()._ALSL_StarlightPatchedSrc_v11 = src
+                getgenv()._ALSL_StarlightPatchedSrc_v12 = src
             end
         end
     end
@@ -170,7 +203,7 @@ do
         )
         src = src:gsub(
             "local function Hide%(Interface, JustHide: boolean%?, Notify: boolean%?, Bind: string%?%)",
-            "local function Hide(Interface, JustHide, Notify, Bind) if Interface.ClassName == 'ScreenGui' then Interface.Enabled = false else Interface.Visible = false end Starlight.Minimized = true do return end"
+            "local function Hide(Interface, JustHide, Notify, Bind) Starlight.Minimized = true if Interface.ClassName == 'ScreenGui' then Interface.Enabled = false elseif JustHide then Interface.Visible = false else local sc = Interface:FindFirstChild('_ALSL_Scale') or Instance.new('UIScale'); sc.Name = '_ALSL_Scale'; sc.Parent = Interface; local tw = TweenService:Create(sc, TweenInfo.new(0.14, Enum.EasingStyle.Quint, Enum.EasingDirection.In), { Scale = 0.9 }); tw.Completed:Once(function() if Starlight.Minimized then Interface.Visible = false; sc.Scale = 1 end end); tw:Play() end do return end"
         )
         src = src:gsub(
             'elseif ElementInstance%.Switch then[%s\r\n]*if Element%.Values%.Style == 1 then[%s\r\n]*ElementInstance%.Visible = false[%s\r\n]*end[%s\r\n]*do[%s\r\n]*Set%(Element%.Values%.CurrentValue%)[%s\r\n]*local Success, Response = pcall%(function%(%)[%s\r\n]*Element%.Values%.Callback%(Element%.Values%.CurrentValue%)[%s\r\n]*end%)',
@@ -186,7 +219,11 @@ do
         )
         src = src:gsub(
             "local function Unhide%(Interface%)",
-            "local function Unhide(Interface) if Interface.ClassName == 'ScreenGui' then Interface.Enabled = true else Interface.Visible = true end Starlight.Minimized = false do return end"
+            "local function Unhide(Interface) Starlight.Minimized = false if Interface.ClassName == 'ScreenGui' then Interface.Enabled = true else local sc = Interface:FindFirstChild('_ALSL_Scale') or Instance.new('UIScale'); sc.Name = '_ALSL_Scale'; sc.Parent = Interface; sc.Scale = 0.9; Interface.Visible = true; TweenService:Create(sc, TweenInfo.new(0.2, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 }):Play() end do return end"
+        )
+        src = src:gsub(
+            "if input%.KeyCode == Enum%.KeyCode%[Starlight%.WindowKeybind%] then",
+            "if not getgenv()._ALSL_PickingMenuKey and Starlight.WindowKeybind and Enum.KeyCode[Starlight.WindowKeybind] and input.KeyCode == Enum.KeyCode[Starlight.WindowKeybind] then"
         )
         local _slHeader = [[
 local _al_cr = cloneref
@@ -197,7 +234,7 @@ local math, string, table, task = math, string, table, task
 local Instance, UDim2, UDim, Vector2, Vector3, Color3, ColorSequence, ColorSequenceKeypoint, TweenInfo, Enum, Font = Instance, UDim2, UDim, Vector2, Vector3, Color3, ColorSequence, ColorSequenceKeypoint, TweenInfo, Enum, Font
 ]]
         src = _slHeader .. src
-        getgenv()._ALSL_StarlightPatchedSrc_v11 = src
+        getgenv()._ALSL_StarlightPatchedSrc_v12 = src
         if type(writefile) == "function" then
             pcall(function()
                 if type(isfolder) == "function" and type(makefolder) == "function" and not isfolder("AimLock_Starlight") then
@@ -2345,6 +2382,32 @@ mkSlider(SettingMenuBox, "Menu transparency", "CFG_KBTrans", 0, 1, 0.05, 0.12, f
     kbStroke.Transparency = t
 end)
 
+local _menuKeyBtn = nil
+local function _setMenuKey(kName)
+    if type(kName) ~= "string" or kName == "" or not Enum.KeyCode[kName] then return end
+    if Starlight then Starlight.WindowKeybind = kName end
+    setButtonText(_menuKeyBtn, "Menu Keybind: " .. kName)
+end
+_menuKeyBtn = SettingMenuBox:CreateButton({
+    Name = "Menu Keybind: " .. tostring((Starlight and Starlight.WindowKeybind) or "K"),
+    Style = 2,
+    Callback = function()
+        if getgenv()._ALSL_PickingMenuKey then
+            getgenv()._ALSL_PickingMenuKey = false
+            setButtonText(_menuKeyBtn, "Menu Keybind: " .. tostring((Starlight and Starlight.WindowKeybind) or "K"))
+            return
+        end
+        _pickingEntry = nil
+        getgenv()._ALSL_PickingMenuKey = true
+        setButtonText(_menuKeyBtn, "Menu Keybind: [...] (Press Key)")
+    end,
+}, "CFG_MenuKeyBtn")
+_cfgItems["CFG_MenuKey"] = {
+    kind = "string",
+    get = function() return (Starlight and Starlight.WindowKeybind) or "K" end,
+    set = function(v) _setMenuKey(v) end,
+}
+
 -- ========== CONFIGURATION (SETTING TAB) ==========
 local _runAutoLoad = nil
 do
@@ -2622,6 +2685,19 @@ _conns[#_conns + 1] = UserInputService.WindowFocusReleased:Connect(releaseHold)
 _conns[#_conns + 1] = UserInputService.TextBoxFocused:Connect(releaseHold)
 
 _conns[#_conns + 1] = UserInputService.InputBegan:Connect(function(inp)
+    if getgenv()._ALSL_PickingMenuKey then
+        if inp.UserInputType == Enum.UserInputType.Keyboard then
+            local kc = inp.KeyCode
+            if kc == Enum.KeyCode.Escape then
+                setButtonText(_menuKeyBtn, "Menu Keybind: " .. tostring((Starlight and Starlight.WindowKeybind) or "K"))
+                task.defer(function() getgenv()._ALSL_PickingMenuKey = false end)
+            elseif kc ~= Enum.KeyCode.Unknown then
+                _setMenuKey(kc.Name)
+                task.defer(function() getgenv()._ALSL_PickingMenuKey = false end)
+            end
+        end
+        return
+    end
     if _pickingEntry then
         local entry = _pickingEntry
         local u = inp.UserInputType
