@@ -25,15 +25,15 @@ do
     getgenv()._ALSL_FastUI = true
     getgenv()._ALSL_BatchDepSync = true
 
-    local patchedCachePath = "AimLock_Starlight/starlight_patched_v8.lua"
-    local src = getgenv()._ALSL_StarlightPatchedSrc_v8
+    local patchedCachePath = "AimLock_Starlight/starlight_patched_v11.lua"
+    local src = getgenv()._ALSL_StarlightPatchedSrc_v11
     if (type(src) ~= "string" or #src < 1000) and type(isfile) == "function" and type(readfile) == "function" then
         local okF, ex = pcall(isfile, patchedCachePath)
         if okF and ex then
             local okR, cached = pcall(readfile, patchedCachePath)
             if okR and type(cached) == "string" and #cached > 10000 then
                 src = cached
-                getgenv()._ALSL_StarlightPatchedSrc_v8 = src
+                getgenv()._ALSL_StarlightPatchedSrc_v11 = src
             end
         end
     end
@@ -76,7 +76,7 @@ do
         )
         src = src:gsub(
             'local StarlightUI: ScreenGui = isStudio and script%.Parent:WaitForChild%("Starlight V2"%)[%s\r\n]*or game:GetObjects%("rbxassetid://" %.%. modelId%)%[1%]',
-            'local StarlightUI = isStudio and script.Parent:WaitForChild("Starlight V2") or (function() local tpl = getgenv()._ALSL_StarlightModelTpl; if typeof(tpl) == "Instance" then local okC, cl = pcall(tpl.Clone, tpl); if okC and cl then return cl end end; local obj = game:GetObjects("rbxassetid://" .. modelId)[1]; if typeof(obj) == "Instance" then local okT, t = pcall(obj.Clone, obj); if okT and t then getgenv()._ALSL_StarlightModelTpl = t end end; return obj end)()'
+            'local StarlightUI = isStudio and script.Parent:WaitForChild("Starlight V2") or (function() local tpl = getgenv()._ALSL_StarlightModelTpl_v11; if typeof(tpl) == "Instance" then local okC, cl = pcall(tpl.Clone, tpl); if okC and cl then return cl end end; local obj = game:GetObjects("rbxassetid://" .. modelId)[1]; if typeof(obj) == "Instance" then local okT, t = pcall(obj.Clone, obj); if okT and t then getgenv()._ALSL_StarlightModelTpl_v11 = t end end; return obj end)()'
         )
         src = src:gsub("repeat[%s\r\n]*if[%s\r\n]*StarlightUI%.Resources:FindFirstChild%(\"Build\"%).-until buildAttempts >= 2", "correctBuild = true")
         src = src:gsub("StarlightUI%.Enabled = true", "StarlightUI.Enabled = not getgenv()._ALSL_DeferEnable")
@@ -173,6 +173,18 @@ do
             "local function Hide(Interface, JustHide, Notify, Bind) if Interface.ClassName == 'ScreenGui' then Interface.Enabled = false else Interface.Visible = false end Starlight.Minimized = true do return end"
         )
         src = src:gsub(
+            'elseif ElementInstance%.Switch then[%s\r\n]*if Element%.Values%.Style == 1 then[%s\r\n]*ElementInstance%.Visible = false[%s\r\n]*end[%s\r\n]*do[%s\r\n]*Set%(Element%.Values%.CurrentValue%)[%s\r\n]*local Success, Response = pcall%(function%(%)[%s\r\n]*Element%.Values%.Callback%(Element%.Values%.CurrentValue%)[%s\r\n]*end%)',
+            'elseif ElementInstance.Switch then if Element.Values.Style == 1 then ElementInstance.Visible = false end do Set(Element.Values.CurrentValue) local Success, Response = true, nil; if not getgenv()._ALSL_FastUI then Success, Response = pcall(function() Element.Values.Callback(Element.Values.CurrentValue) end) end'
+        )
+        src = src:gsub(
+            'Tab%.Active = true[%s\r\n]*Starlight%.Window%.CurrentTab = Tab[%s\r\n]*tabs%.UIPageLayout:JumpTo%(Tab%.Instances%.Page%)',
+            'for _, _pg in ipairs(tabs:GetChildren()) do if _pg:IsA("GuiObject") and _pg.Name ~= "Tab_TEMPLATE" then _pg.Visible = (_pg == Tab.Instances.Page) end end Tab.Active = true Starlight.Window.CurrentTab = Tab tabs.UIPageLayout:JumpTo(Tab.Instances.Page)'
+        )
+        src = src:gsub(
+            'Tab%.Instances%.Page%.Visible = true[%s\r\n]*Tab%.Instances%.Page%.Name = "TAB_" %.%. TabIndex',
+            'Tab.Instances.Page.Visible = (Starlight.Window.CurrentTab == nil) Tab.Instances.Page.Name = "TAB_" .. TabIndex'
+        )
+        src = src:gsub(
             "local function Unhide%(Interface%)",
             "local function Unhide(Interface) if Interface.ClassName == 'ScreenGui' then Interface.Enabled = true else Interface.Visible = true end Starlight.Minimized = false do return end"
         )
@@ -185,7 +197,7 @@ local math, string, table, task = math, string, table, task
 local Instance, UDim2, UDim, Vector2, Vector3, Color3, ColorSequence, ColorSequenceKeypoint, TweenInfo, Enum, Font = Instance, UDim2, UDim, Vector2, Vector3, Color3, ColorSequence, ColorSequenceKeypoint, TweenInfo, Enum, Font
 ]]
         src = _slHeader .. src
-        getgenv()._ALSL_StarlightPatchedSrc_v8 = src
+        getgenv()._ALSL_StarlightPatchedSrc_v11 = src
         if type(writefile) == "function" then
             pcall(function()
                 if type(isfolder) == "function" and type(makefolder) == "function" and not isfolder("AimLock_Starlight") then
@@ -4789,9 +4801,11 @@ do
         end
     end
 
+    local origCanCollide = {}
     local function startNoclip()
         if noclipConnection then noclipConnection:Disconnect() end
         noclipEnabled = true
+        table.clear(origCanCollide)
         local noclipParts, noclipLast, noclipChar = {}, 0, nil
         noclipConnection = RunService.Stepped:Connect(function()
             local ch = lp.Character
@@ -4801,7 +4815,12 @@ do
                     noclipChar, noclipLast = ch, now
                     noclipParts = {}
                     for _, part in ipairs(ch:GetDescendants()) do
-                        if part:IsA("BasePart") then noclipParts[#noclipParts + 1] = part end
+                        if part:IsA("BasePart") then
+                            if origCanCollide[part] == nil then
+                                origCanCollide[part] = part.CanCollide
+                            end
+                            noclipParts[#noclipParts + 1] = part
+                        end
                     end
                 end
                 for i = 1, #noclipParts do
@@ -4813,16 +4832,18 @@ do
     end
 
     local function stopNoclip()
+        if not noclipEnabled and not noclipConnection then return end
         noclipEnabled = false
         if noclipConnection then
             noclipConnection:Disconnect()
             noclipConnection = nil
         end
-        if lp.Character then
-            for _, part in pairs(lp.Character:GetDescendants()) do
-                if part:IsA("BasePart") then part.CanCollide = true end
+        for part, wasCollidable in pairs(origCanCollide) do
+            if part and part.Parent then
+                pcall(function() part.CanCollide = wasCollidable end)
             end
         end
+        table.clear(origCanCollide)
     end
 
     _movCleanup = function()
