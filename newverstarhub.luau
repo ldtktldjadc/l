@@ -77,7 +77,7 @@ end
 -- ========== LOAD STARLIGHT ==========
 local Starlight = nil
 do
-    local src = getgenv()._ALSL_StarlightCleanSrc_v2
+    local src = getgenv()._ALSL_StarlightCleanSrc_v4
     if type(src) ~= "string" or #src < 1000 then
         local rawSrc = getgenv()._ALSL_StarlightSrc
         local cachePath = "AimLock_Starlight/starlight_src_cache.lua"
@@ -105,9 +105,48 @@ do
         end
         src = rawSrc
         src = src:gsub("game%.Players", 'game:GetService("Players")')
+        src = src:gsub("if not getgenv%(%)%.SecureMode then", "if false then")
+        src = src:gsub("local notificationAcrylic = true", "local notificationAcrylic = false")
+        src = src:gsub(
+            'local Acrylic = isStudio and require%(ReplicatedStorage%.AcrylicBundled%)[%s\r\n]*or loadstring%(game:HttpGet%("https://raw%." %.%. website %.%. "/AcrylicModule%.luau"%)%)%(%)[%s\r\n]*Acrylic%.Init%(%)',
+            'local Acrylic = { Init = function() end, AcrylicPaint = function() local f = Instance.new("Frame"); f.Name = "Acrylic"; f.Visible = false; f.BackgroundTransparency = 1; local function mk(n) local c = Instance.new("ImageLabel"); c.Name = n; c.Visible = false; c.BackgroundTransparency = 1; c.ImageTransparency = 1; c.Parent = f end; mk("shadow"); mk("tint"); mk("Noise"); return { Frame = f, Model = { Size = Vector3.new() }, AddParent = function() end } end }'
+        )
+        src = src:gsub("repeat[%s\r\n]*if[%s\r\n]*StarlightUI%.Resources:FindFirstChild%(\"Build\"%).-until buildAttempts >= 2", "correctBuild = true")
+        src = src:gsub(
+            "local function AddToolTip%(InfoStr, HoverInstance%)",
+            'local function AddToolTip(InfoStr, HoverInstance) if true then return { Set = function() end, Destroy = function() end } end'
+        )
+        src = src:gsub(
+            "bindTheme = function%(object: GuiObject, property, themeKey%).-themeEvent%.Event:Connect%(set%)[%s\r\n]*set%(%)[%s\r\n]*end,",
+            'bindTheme = function(object, property, themeKey) local v = GetNestedValue(Starlight.CurrentTheme, themeKey); if v ~= nil then if object.ClassName == "UIGradient" and typeof(v) == "Color3" then object[property] = ColorSequence.new(v) else object[property] = v end end end,'
+        )
+        src = src:gsub(
+            'Groupbox%.Instance%.PART_Content:GetPropertyChangedSignal%("AbsoluteSize"%):Connect%(function%(%).-Groupbox%.Instance%.PART_Backdrop%.Inner%.Visible = true[%s\r\n]*end%)[%s\r\n]*Groupbox%.Instance%.PART_Backdrop%.Inner%.Visible = false[%s\r\n]*Groupbox%.Instance%.PART_Backdrop%.Inner%.Size = UDim2%.fromOffset%([%s\r\n]*Groupbox%.Instance%.PART_Backdrop%.AbsoluteSize%.X %- 2,[%s\r\n]*Groupbox%.Instance%.PART_Backdrop%.AbsoluteSize%.Y %- 2[%s\r\n]*%)[%s\r\n]*Groupbox%.Instance%.PART_Backdrop%.Inner%.Visible = true',
+            'Groupbox.Instance.PART_Backdrop.Inner.Size = UDim2.new(1, -2, 1, -2); Groupbox.Instance.PART_Backdrop.Inner.Visible = true'
+        )
+        src = src:gsub(
+            "mainWindow%.Sidebar%.Player%.PlayerIcon%.Image =.-ContentProvider:PreloadAsync%(.-end%)",
+            'mainWindow.Sidebar.Player.Header.Text = Player.DisplayName; mainWindow.Sidebar.Player.subheader.Text = Player.Name; task.spawn(function() pcall(function() mainWindow.Sidebar.Player.PlayerIcon.Image = Players:GetUserThumbnailAsync(Player.UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size48x48) end) end)'
+        )
+        src = src:gsub(
+            "RunService%.RenderStepped:Connect%(function%(%)[%s\r\n]*if mainDragging then",
+            "RunService.RenderStepped:Connect(function() if not (mainDragging or sliderDragging or transDragging) then return end if mainDragging then"
+        )
         src = src:gsub(
             "Parent%.Instance%.Header%.Size = UDim2%.fromOffset%(Parent%.Instance%.Header%.Size%.X%.Offset ([%+%-]) 26, 20%)",
             'if Parent and Parent.Instance and Parent.Instance:FindFirstChild("Header") then Parent.Instance.Header.Size = UDim2.fromOffset(Parent.Instance.Header.Size.X.Offset %1 26, 20) end'
+        )
+        src = src:gsub(
+            'Tab%.Instances%.Page = tabs%["Tab_TEMPLATE"%]:Clone%(%)[%s\r\n]*for i, v in pairs%(Tab%.Instances%.Page:GetChildren%(%)%) do[%s\r\n]*if v%.ClassName == "ScrollingFrame" then[%s\r\n]*v:Destroy%(%)[%s\r\n]*end[%s\r\n]*end',
+            'if not _alEmptyTab then _alEmptyTab = tabs["Tab_TEMPLATE"]:Clone(); for _, _v in pairs(_alEmptyTab:GetChildren()) do if _v.ClassName == "ScrollingFrame" then _v:Destroy() end end end; Tab.Instances.Page = _alEmptyTab:Clone()'
+        )
+        src = src:gsub(
+            'local column = tabs%["Tab_TEMPLATE"%]%.ScrollingCollumnTemplate:Clone%(%)[%s\r\n]*column%.Parent = Tab%.Instances%.Page[%s\r\n]*column%.LayoutOrder = i[%s\r\n]*column%.Name = "Column_" %.%. i[%s\r\n]*for i, v in column:GetChildren%(%) do[%s\r\n]*if v%.ClassName == "Frame" then[%s\r\n]*v:Destroy%(%)[%s\r\n]*end[%s\r\n]*end',
+            'if not _alEmptyCol then _alEmptyCol = tabs["Tab_TEMPLATE"].ScrollingCollumnTemplate:Clone(); for _, _v in _alEmptyCol:GetChildren() do if _v.ClassName == "Frame" then _v:Destroy() end end end; local column = _alEmptyCol:Clone(); column.Parent = Tab.Instances.Page; column.LayoutOrder = i; column.Name = "Column_" .. i'
+        )
+        src = src:gsub(
+            'Groupbox%.Instance = tabs%["Tab_TEMPLATE"%]%.ScrollingCollumnTemplate%["Groupbox_Style1"%]:Clone%(%)[%s\r\n]*for i, v in pairs%(Groupbox%.Instance%.PART_Content:GetChildren%(%)%) do[%s\r\n]*if v%.ClassName == "Frame" then[%s\r\n]*v:Destroy%(%)[%s\r\n]*end[%s\r\n]*end',
+            'if not _alEmptyGb1 then _alEmptyGb1 = tabs["Tab_TEMPLATE"].ScrollingCollumnTemplate["Groupbox_Style1"]:Clone(); for _, _v in pairs(_alEmptyGb1.PART_Content:GetChildren()) do if _v.ClassName == "Frame" then _v:Destroy() end end end; Groupbox.Instance = _alEmptyGb1:Clone()'
         )
         src = src:gsub(
             "if input%.KeyCode == Enum%.KeyCode%[Starlight%.WindowKeybind%] then",
@@ -116,9 +155,10 @@ do
         local _slHeader = [[
 local _al_cr = cloneref
 local cloneref = function(o) if typeof(o) == "Instance" and type(_al_cr) == "function" then return _al_cr(o) end return o end
+local _alEmptyTab, _alEmptyCol, _alEmptyGb1
 ]]
         src = _slHeader .. src
-        getgenv()._ALSL_StarlightCleanSrc_v2 = src
+        getgenv()._ALSL_StarlightCleanSrc_v4 = src
     end
 
     local fn = loadstring(src)
@@ -1774,14 +1814,78 @@ end
 local function mkColor(parentToggle, cpIdx, defCol, onChange)
     local val = defCol
     local suppress = false
-    local cp = parentToggle:AddColorPicker({
-        CurrentValue = val,
-        Callback = function(v)
-            if suppress or typeof(v) ~= "Color3" then return end
-            val = v
-            onChange(val)
-        end,
-    }, cpIdx)
+    local cp = nil
+    local swatch = nil
+
+    local function attachRealPicker(openNow)
+        if cp then return end
+        if swatch then
+            swatch:Destroy()
+            swatch = nil
+        end
+        cp = parentToggle:AddColorPicker({
+            CurrentValue = val,
+            Callback = function(v)
+                if suppress or typeof(v) ~= "Color3" then return end
+                val = v
+                onChange(val)
+            end,
+        }, cpIdx)
+        if openNow then
+            task.defer(function()
+                local gui = Starlight and Starlight.Instance
+                local pop = gui and gui:FindFirstChild("PopupOverlay") and gui.PopupOverlay:FindFirstChild("COLORPICKER_" .. cpIdx)
+                if pop then
+                    pop.Visible = true
+                    pop.Size = UDim2.fromOffset(320, 245)
+                    if pop:FindFirstChild("Container") then pop.Container.Visible = true end
+                    if pop:FindFirstChild("TabSelector") then pop.TabSelector.Visible = true end
+                    if pop:FindFirstChild("Buttons") then pop.Buttons.Visible = true end
+                    local c
+                    c = UserInputService.InputBegan:Connect(function(i)
+                        if i.UserInputType ~= Enum.UserInputType.MouseButton1 then return end
+                        if not pop or not pop.Parent or not pop.Visible then
+                            c:Disconnect()
+                            return
+                        end
+                        local p, pos, sz = i.Position, pop.AbsolutePosition, pop.AbsoluteSize
+                        if not (p.X >= pos.X and p.X <= pos.X + sz.X and p.Y >= pos.Y and p.Y <= pos.Y + sz.Y) then
+                            pop.Visible = false
+                            c:Disconnect()
+                        end
+                    end)
+                end
+            end)
+        end
+    end
+
+    local pInst = parentToggle and parentToggle.Instance
+    local container = pInst and pInst:FindFirstChild("ElementContainer")
+    if container then
+        local btn = Instance.new("TextButton")
+        btn.Name = "SWATCH_" .. cpIdx
+        btn.Size = UDim2.fromOffset(20, 20)
+        btn.BackgroundColor3 = val
+        btn.BorderSizePixel = 0
+        btn.Text = ""
+        btn.AutoButtonColor = false
+        btn.Parent = container
+        local cr = Instance.new("UICorner")
+        cr.CornerRadius = UDim.new(0, 5)
+        cr.Parent = btn
+        local st = Instance.new("UIStroke")
+        st.Color = Color3.fromRGB(65, 69, 77)
+        st.Thickness = 1
+        st.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+        st.Parent = btn
+        swatch = btn
+        btn.MouseButton1Click:Connect(function()
+            attachRealPicker(true)
+        end)
+    else
+        attachRealPicker(false)
+    end
+
     _cfgItems[cpIdx] = {
         kind = "color",
         get = function() return _colorToHex(val) end,
@@ -1793,14 +1897,27 @@ local function mkColor(parentToggle, cpIdx, defCol, onChange)
             if not c then return end
             val = c
             onChange(val)
-            if cp and cp.Set then
+            if swatch then
+                swatch.BackgroundColor3 = c
+            elseif cp and cp.Set then
                 suppress = true
                 cp:Set({ CurrentValue = c }, nil, true)
                 suppress = false
             end
         end,
     }
-    return cp
+    return {
+        Set = function(_, t)
+            if type(t) == "table" and typeof(t.CurrentValue) == "Color3" then
+                val = t.CurrentValue
+                if swatch then
+                    swatch.BackgroundColor3 = val
+                elseif cp and cp.Set then
+                    cp:Set(t)
+                end
+            end
+        end,
+    }
 end
 
 -- ========== KEYBIND MENU & BIND LOGIC ==========
