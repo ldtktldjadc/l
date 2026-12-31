@@ -2049,8 +2049,8 @@ _espConns[#_espConns + 1] = RunService.Heartbeat:Connect(function()
             end
 
             if espSettings.Tracer then
-                local center = Vector2.new(cam.ViewportSize.X / 2, cam.ViewportSize.Y)
-                drawEspLine(cache.Tracer, center, botPos, espSettings.TracerColor)
+                local origin = UserInputService:GetMouseLocation()
+                drawEspLine(cache.Tracer, origin, botPos, espSettings.TracerColor)
             else
                 cache.Tracer.Visible = false
             end
@@ -2226,8 +2226,8 @@ _espConns[#_espConns + 1] = RunService.Heartbeat:Connect(function()
         end
 
         if teamEspSettings.Tracer then
-            local center = Vector2.new(cam.ViewportSize.X / 2, cam.ViewportSize.Y)
-            drawEspLine(c.Tracer, center, botPos, teamEspSettings.TracerColor)
+            local origin = UserInputService:GetMouseLocation()
+            drawEspLine(c.Tracer, origin, botPos, teamEspSettings.TracerColor)
         else
             c.Tracer.Visible = false
         end
@@ -2238,10 +2238,11 @@ end)
 -- ==================== VISUALS ====================
 local VisSec = Window:CreateTabSection("Visuals", true)
 
--- 1. ESP & External ESP Preview (Right side of Main Window)
+-- 1. ESP & External 3D Rotating ESP Preview (Lower-right of Main Window, ESP tab only)
 local _updateEspPreview = function() end
 local _espPreviewFrame = nil
 local _espPreviewConns = {}
+local _espTabPage = nil
 do
     local guiHost = Starlight and Starlight.Instance
     local mainHost = (Window and Window.Instance) or (Starlight and Starlight.Window and Starlight.Window.Instance)
@@ -2265,10 +2266,10 @@ do
                 if targetX + 210 > vp.X - 6 then
                     targetX = math.max(6, mainHost.AbsolutePosition.X - 220)
                 end
-                local targetY = math.clamp(mainHost.AbsolutePosition.Y, 6, math.max(6, vp.Y - 326))
+                local targetY = math.clamp(mainHost.AbsolutePosition.Y + math.max(0, mainHost.AbsoluteSize.Y - 340), 6, math.max(6, vp.Y - 326))
                 pv.Position = UDim2.fromOffset(targetX, targetY)
             else
-                pv.Position = UDim2.new(1, 10, 0, 0)
+                pv.Position = UDim2.new(1, 10, 1, -340)
             end
         end
         if mainHost then
@@ -2307,7 +2308,7 @@ do
         hdrTitle.Font = Enum.Font.GothamBold
         hdrTitle.TextSize = 11
         hdrTitle.TextColor3 = Color3.fromRGB(200, 205, 215)
-        hdrTitle.Text = "ESP PREVIEW"
+        hdrTitle.Text = "ESP PREVIEW (3D)"
         hdrTitle.ZIndex = 22
         hdrTitle.Parent = hdr
 
@@ -2318,26 +2319,82 @@ do
         stage.ZIndex = 21
         stage.Parent = pv
 
-        -- Dummy silhouette (center X = 105)
-        local function mkPart(x, y, w, h, r)
-            local f = Instance.new("Frame")
-            f.BackgroundColor3 = Color3.fromRGB(58, 62, 74)
-            f.BorderSizePixel = 0
-            f.Position = UDim2.fromOffset(x, y)
-            f.Size = UDim2.fromOffset(w, h)
-            f.ZIndex = 23
-            f.Parent = stage
-            local c = Instance.new("UICorner")
-            c.CornerRadius = UDim.new(0, r or 4)
-            c.Parent = f
-            return f
+        -- 3D ViewportFrame Model (rotating character)
+        local vpFrame = Instance.new("ViewportFrame")
+        vpFrame.Name = "ModelViewport"
+        vpFrame.BackgroundTransparency = 1
+        vpFrame.Size = UDim2.fromScale(1, 1)
+        vpFrame.Ambient = Color3.fromRGB(165, 170, 185)
+        vpFrame.LightColor = Color3.fromRGB(245, 248, 255)
+        vpFrame.LightDirection = Vector3.new(-1, -1, -1)
+        vpFrame.ZIndex = 23
+        vpFrame.Parent = stage
+
+        local worldMdl = Instance.new("WorldModel")
+        worldMdl.Parent = vpFrame
+
+        local vpCam = Instance.new("Camera")
+        vpCam.FieldOfView = 38
+        vpCam.CFrame = CFrame.lookAt(Vector3.new(0, 2.5, 8.2), Vector3.new(0, 2.2, 0))
+        vpCam.Parent = vpFrame
+        vpFrame.CurrentCamera = vpCam
+
+        local pvModel = nil
+        local pvBaseCF = CFrame.new(0, 2.5, 0)
+        local pvAngle = 0
+
+        local function buildFallback3D()
+            local m = Instance.new("Model")
+            local function addP(name, sz, pos, col)
+                local p = Instance.new("Part")
+                p.Name = name
+                p.Size = sz
+                p.CFrame = CFrame.new(pos)
+                p.Anchored = true
+                p.Material = Enum.Material.SmoothPlastic
+                p.Color = col or Color3.fromRGB(120, 130, 155)
+                p.Parent = m
+                return p
+            end
+            local torso = addP("Torso", Vector3.new(2, 2, 1), Vector3.new(0, 3, 0), Color3.fromRGB(85, 95, 120))
+            addP("Head", Vector3.new(1.2, 1.2, 1.2), Vector3.new(0, 4.6, 0), Color3.fromRGB(215, 190, 170))
+            addP("Left Arm", Vector3.new(1, 2, 1), Vector3.new(-1.5, 3, 0), Color3.fromRGB(100, 110, 135))
+            addP("Right Arm", Vector3.new(1, 2, 1), Vector3.new(1.5, 3, 0), Color3.fromRGB(100, 110, 135))
+            addP("Left Leg", Vector3.new(1, 2, 1), Vector3.new(-0.5, 1, 0), Color3.fromRGB(65, 72, 90))
+            addP("Right Leg", Vector3.new(1, 2, 1), Vector3.new(0.5, 1, 0), Color3.fromRGB(65, 72, 90))
+            m.PrimaryPart = torso
+            return m
         end
-        mkPart(91, 56, 28, 28, 14) -- Head
-        mkPart(83, 88, 44, 58, 5)  -- Torso
-        mkPart(65, 90, 15, 52, 5)  -- Left Arm
-        mkPart(130, 90, 15, 52, 5) -- Right Arm
-        mkPart(84, 150, 19, 58, 5) -- Left Leg
-        mkPart(107, 150, 19, 58, 5)-- Right Leg
+
+        task.spawn(function()
+            local ok, rig = pcall(function()
+                return Players:CreateHumanoidModelFromUserId(lp.UserId)
+            end)
+            local mdl = (ok and rig and rig:IsA("Model")) and rig or buildFallback3D()
+            for _, d in ipairs(mdl:GetDescendants()) do
+                if d:IsA("BasePart") then
+                    d.Anchored = true
+                    d.CanCollide = false
+                elseif d:IsA("Script") or d:IsA("LocalScript") then
+                    d:Destroy()
+                end
+            end
+            local _, sz = mdl:GetBoundingBox()
+            local hrp = mdl:FindFirstChild("HumanoidRootPart") or mdl.PrimaryPart or mdl:FindFirstChildWhichIsA("BasePart")
+            if hrp then mdl.PrimaryPart = hrp end
+            pvBaseCF = CFrame.new(0, (sz and sz.Y * 0.48) or 2.5, 0)
+            pcall(function() mdl:PivotTo(pvBaseCF) end)
+            mdl.Parent = worldMdl
+            pvModel = mdl
+        end)
+
+        _espPreviewConns[#_espPreviewConns + 1] = RunService.RenderStepped:Connect(function(dt)
+            if not (pv and pv.Visible and pvModel and pvModel.Parent) then return end
+            pvAngle = (pvAngle + dt * 1.15) % (math.pi * 2)
+            pcall(function()
+                pvModel:PivotTo(pvBaseCF * CFrame.Angles(0, pvAngle, 0))
+            end)
+        end)
 
         -- Box Fill / Image Fill
         local pvFill = Instance.new("Frame")
@@ -2372,6 +2429,24 @@ do
         pvBoxStroke.Color = Color3.fromRGB(255, 95, 115)
         pvBoxStroke.Parent = pvBoxFull
 
+        -- HP Bar (left side of box)
+        local pvHpBg = Instance.new("Frame")
+        pvHpBg.BackgroundColor3 = Color3.fromRGB(30, 30, 34)
+        pvHpBg.BorderSizePixel = 1
+        pvHpBg.BorderColor3 = Color3.new(0, 0, 0)
+        pvHpBg.Position = UDim2.fromOffset(52, 52)
+        pvHpBg.Size = UDim2.fromOffset(4, 160)
+        pvHpBg.Visible = false
+        pvHpBg.ZIndex = 25
+        pvHpBg.Parent = stage
+        local pvHpFill = Instance.new("Frame")
+        pvHpFill.BackgroundColor3 = Color3.fromRGB(50, 255, 50)
+        pvHpFill.BorderSizePixel = 0
+        pvHpFill.Position = UDim2.new(0, 0, 0.22, 0)
+        pvHpFill.Size = UDim2.new(1, 0, 0.78, 0)
+        pvHpFill.ZIndex = 26
+        pvHpFill.Parent = pvHpBg
+
         -- Box Corner Lines
         local cornerLines = {}
         local function mkCorner(x, y, w, h)
@@ -2405,13 +2480,13 @@ do
             l.Parent = stage
             boneLines[#boneLines + 1] = l
         end
-        mkBone(105, 70, 105, 140)  -- Spine
-        mkBone(74, 96, 136, 96)    -- Shoulders
-        mkBone(74, 96, 72, 140)    -- Left Arm
-        mkBone(136, 96, 138, 140)  -- Right Arm
-        mkBone(94, 140, 116, 140)  -- Pelvis
-        mkBone(94, 140, 92, 206)   -- Left Leg
-        mkBone(116, 140, 118, 206) -- Right Leg
+        mkBone(105, 70, 105, 140)
+        mkBone(74, 96, 136, 96)
+        mkBone(74, 96, 72, 140)
+        mkBone(136, 96, 138, 140)
+        mkBone(94, 140, 116, 140)
+        mkBone(94, 140, 92, 206)
+        mkBone(116, 140, 118, 206)
 
         -- Tracer line (bottom center to feet)
         local pvTracer = Instance.new("Frame")
@@ -2451,10 +2526,11 @@ do
             local anyEsp = espSettings.Box or espSettings.BoxFill or espSettings.BoxFillImage
                 or espSettings.Distance or espSettings.Weapon or espSettings.Ammo
                 or espSettings.Rank or espSettings.Katana or espSettings.Bone
-                or espSettings.Tracer or espSettings.Name or espSettings.WallESP
+                or espSettings.Tracer or espSettings.Name or espSettings.HP or espSettings.WallESP
                 or teamEspSettings.Enabled
             local mainVis = (not mainHost) or mainHost.Visible
-            pv.Visible = (not not anyEsp) and mainVis
+            local onEspTab = (_espTabPage ~= nil) and _espTabPage.Visible
+            pv.Visible = (not not anyEsp) and mainVis and onEspTab
             if not pv.Visible then return end
             syncPreviewPos()
 
@@ -2467,6 +2543,9 @@ do
                 cl.Visible = showBox and isCorner
                 cl.BackgroundColor3 = boxCol
             end
+
+            pvHpBg.Visible = espSettings.HP
+            pvHpFill.BackgroundColor3 = espSettings.HPColor or Color3.fromRGB(50, 255, 50)
 
             pvFill.Visible = espSettings.BoxFill or espSettings.BoxFillImage
             pvFill.BackgroundColor3 = espSettings.BoxFillColor
@@ -2506,7 +2585,7 @@ local function _syncEspMaster()
     local anyOn = espSettings.Box or espSettings.BoxFill or espSettings.BoxFillImage
         or espSettings.Distance or espSettings.Weapon or espSettings.Ammo
         or espSettings.Rank or espSettings.Katana or espSettings.Bone
-        or espSettings.Tracer or espSettings.Name or espSettings.WallESP
+        or espSettings.Tracer or espSettings.Name or espSettings.HP or espSettings.WallESP
     espSettings.MasterEnabled = not not anyOn
     if not espSettings.MasterEnabled then
         for _, c in pairs(espCache) do hidePlayerEspCache(c) end
@@ -2516,6 +2595,10 @@ local function _syncEspMaster()
 end
 
 local EspTab = VisSec:CreateTab({ Name = "ESP", Columns = 2 }, "EspTab")
+_espTabPage = EspTab and EspTab.Instances and EspTab.Instances.Page
+if _espTabPage then
+    _espPreviewConns[#_espPreviewConns + 1] = _espTabPage:GetPropertyChangedSignal("Visible"):Connect(_updateEspPreview)
+end
 local EspBox = EspTab:CreateGroupbox({ Name = "ESP", Column = 1 }, "VIS_ESP")
 local espBoxChk = EspBox:CreateCheckbox({ Name = "Box", CurrentValue = false, Callback = function(v) espSettings.Box = v; _syncEspMaster() end }, "ESP_Box")
 espBoxChk:AddColorPicker({ Name = "Box Color", CurrentValue = Color3.fromRGB(255, 95, 115), Callback = function(c) espSettings.BoxColor = c; _updateEspPreview() end }, "ESP_Box_Color")
@@ -2524,6 +2607,8 @@ espTypeLbl:AddDropdown({ Options = { "Full", "Corner" }, CurrentOption = { "Full
     espSettings.BoxType = (type(opt) == "table" and opt[1]) or opt or "Full"
     _updateEspPreview()
 end })
+local espHpChk = EspBox:CreateCheckbox({ Name = "HPESP", CurrentValue = false, Callback = function(v) espSettings.HP = v; _syncEspMaster() end }, "ESP_HP")
+espHpChk:AddColorPicker({ Name = "HP Color", CurrentValue = Color3.fromRGB(50, 255, 50), Callback = function(c) espSettings.HPColor = c; _updateEspPreview() end }, "ESP_HP_Color")
 local espFillChk = EspBox:CreateCheckbox({ Name = "Box fill", CurrentValue = false, Callback = function(v) espSettings.BoxFill = v; _syncEspMaster() end }, "ESP_BoxFill")
 espFillChk:AddColorPicker({ Name = "Box Fill Color", CurrentValue = Color3.fromRGB(255, 95, 115), Transparency = 0.7, Callback = function(c) espSettings.BoxFillColor = c; _updateEspPreview() end }, "ESP_BoxFill_Color")
 EspBox:CreateCheckbox({ Name = "Use Image Fill", CurrentValue = false, Callback = function(v) espSettings.BoxFillImage = v; _syncEspMaster() end }, "ESP_BoxFillImage")
@@ -4331,6 +4416,8 @@ getgenv()._KeittyHubSL_Cleanup = function()
     if teamEspSettings then teamEspSettings.Enabled = false end
     if wallEspHighlightCache then for p in pairs(wallEspHighlightCache) do clearHighlight(p) end end
     if _espConns then for _, c in ipairs(_espConns) do c:Disconnect() end end
+    if _espPreviewConns then for _, c in ipairs(_espPreviewConns) do pcall(function() c:Disconnect() end) end end
+    if _espPreviewFrame and _espPreviewFrame.Parent then _espPreviewFrame:Destroy() end
     if espScreenGui then espScreenGui:Destroy() end
     if type(getgenv()._KETY_NCChains) == "table" then table.clear(getgenv()._KETY_NCChains) end
     getgenv()._SilentNCHooked = false
