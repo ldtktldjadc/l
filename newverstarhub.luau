@@ -1271,19 +1271,19 @@ end
 
 local GunTab = CombatSec:CreateTab({ Name = "GunMods", Columns = 1 }, "GunModsTab")
 local GunBox = GunTab:CreateGroupbox({ Name = "Gun Mods", Column = 1 }, "GM_Main")
-_makeStateButton(GunBox, "No Spread", "GunMods_NoSpread", false, function(v) getgenv().RageSettings.NoSpread = v end)
-_makeStateButton(GunBox, "No Recoil", "GunMods_NoRecoil", false, function(v) getgenv().RageSettings.NoRecoil = v end)
-_makeStateButton(GunBox, "Rapid Fire", "GunMods_RapidFire", false, function(v) getgenv().RageSettings.RapidFire = v end)
-_makeStateButton(GunBox, "Equip Faster", "GunMods_EquipFaster", false, function(v)
+GunBox:CreateCheckbox({ Name = "No Spread", CurrentValue = false, Callback = function(v) getgenv().RageSettings.NoSpread = v end }, "GunMods_NoSpread")
+GunBox:CreateCheckbox({ Name = "No Recoil", CurrentValue = false, Callback = function(v) getgenv().RageSettings.NoRecoil = v end }, "GunMods_NoRecoil")
+GunBox:CreateCheckbox({ Name = "Rapid Fire", CurrentValue = false, Callback = function(v) getgenv().RageSettings.RapidFire = v end }, "GunMods_RapidFire")
+GunBox:CreateCheckbox({ Name = "Equip Faster", CurrentValue = false, Callback = function(v)
     getgenv().RageSettings.EquipFaster = v
     if _UpdateWeaponMods then _UpdateWeaponMods() end
-end)
-_makeStateButton(GunBox, "Anti Katana", "GunMods_AntiKatana", false, function(v)
+end }, "GunMods_EquipFaster")
+GunBox:CreateCheckbox({ Name = "Anti Katana", CurrentValue = false, Callback = function(v)
     getgenv().RageSettings.AntiKatana = v
     if v and getgenv()._ALSL_EnsureParticleHook then getgenv()._ALSL_EnsureParticleHook() end
-end)
+end }, "GunMods_AntiKatana")
 GunBox:CreateSlider({ Name = "Anti Katana Delay (sec)", Range = { 0, 1 }, Increment = 0.01, CurrentValue = 0, Callback = function(v) getgenv().RageSettings.AntiKatanaDelay = v end }, "GunMods_AntiKatanaDelay")
-_makeStateButton(GunBox, "Instant Scope", "GunMods_InstantScope", false, function(v) getgenv().RageSettings.InstantScope = v end)
+GunBox:CreateCheckbox({ Name = "Instant Scope", CurrentValue = false, Callback = function(v) getgenv().RageSettings.InstantScope = v end }, "GunMods_InstantScope")
 
 -- 4. Fly & 5. Noclip
 local _movCleanup
@@ -2278,44 +2278,44 @@ end
 
 local EspTab = VisSec:CreateTab({ Name = "ESP", Columns = 2 }, "EspTab")
 local EspBox = EspTab:CreateGroupbox({ Name = "ESP", Column = 1 }, "VIS_ESP")
-local espBoxBtn = _makeStateButton(EspBox, "Box", "ESP_Box", false, function(v) espSettings.Box = v; _syncEspMaster() end)
-espBoxBtn:AddColorPicker({ Name = "Box Color", CurrentValue = Color3.fromRGB(255, 95, 115), Callback = function(c) espSettings.BoxColor = c end }, "ESP_Box_Color")
+local espBoxChk = EspBox:CreateCheckbox({ Name = "Box", CurrentValue = false, Callback = function(v) espSettings.Box = v; _syncEspMaster() end }, "ESP_Box")
+espBoxChk:AddColorPicker({ Name = "Box Color", CurrentValue = Color3.fromRGB(255, 95, 115), Callback = function(c) espSettings.BoxColor = c end }, "ESP_Box_Color")
 local espTypeLbl = EspBox:CreateLabel({ Name = "Box Type" }, "ESP_BoxTypeLbl")
 espTypeLbl:AddDropdown({ Options = { "Full", "Corner" }, CurrentOption = { "Full" }, Callback = function(opt)
     espSettings.BoxType = (type(opt) == "table" and opt[1]) or opt or "Full"
 end })
-local espFillBtn = _makeStateButton(EspBox, "Box fill", "ESP_BoxFill", false, function(v) espSettings.BoxFill = v; _syncEspMaster() end)
-espFillBtn:AddColorPicker({ Name = "Box Fill Color", CurrentValue = Color3.fromRGB(255, 95, 115), Transparency = 0.7, Callback = function(c) espSettings.BoxFillColor = c end }, "ESP_BoxFill_Color")
-_makeStateButton(EspBox, "Use Image Fill", "ESP_BoxFillImage", false, function(v) espSettings.BoxFillImage = v; _syncEspMaster() end)
+local espFillChk = EspBox:CreateCheckbox({ Name = "Box fill", CurrentValue = false, Callback = function(v) espSettings.BoxFill = v; _syncEspMaster() end }, "ESP_BoxFill")
+espFillChk:AddColorPicker({ Name = "Box Fill Color", CurrentValue = Color3.fromRGB(255, 95, 115), Transparency = 0.7, Callback = function(c) espSettings.BoxFillColor = c end }, "ESP_BoxFill_Color")
+EspBox:CreateCheckbox({ Name = "Use Image Fill", CurrentValue = false, Callback = function(v) espSettings.BoxFillImage = v; _syncEspMaster() end }, "ESP_BoxFillImage")
 EspBox:CreateInput({ Name = "Image ID", PlaceholderText = "e.g. 123456789", Callback = function(v) espSettings.BoxFillImageID = tostring(v or "") end }, "ESP_BoxFillImageID")
-local espDistBtn = _makeStateButton(EspBox, "DistanceEsp", "ESP_Distance", false, function(v) espSettings.Distance = v; _syncEspMaster() end)
-espDistBtn:AddColorPicker({ Name = "Distance Color", CurrentValue = Color3.fromRGB(255, 255, 255), Callback = function(c) espSettings.DistanceColor = c end }, "ESP_Distance_Color")
-local espWepBtn = _makeStateButton(EspBox, "WeaponESP", "ESP_Weapon", false, function(v) espSettings.Weapon = v; _syncEspMaster() end)
-espWepBtn:AddColorPicker({ Name = "Weapon Color", CurrentValue = Color3.fromRGB(255, 255, 255), Callback = function(c) espSettings.WeaponColor = c end }, "ESP_Weapon_Color")
-local espAmmoBtn = _makeStateButton(EspBox, "AmmoESP", "ESP_Ammo", false, function(v) espSettings.Ammo = v; _syncEspMaster() end)
-espAmmoBtn:AddColorPicker({ Name = "Ammo Color", CurrentValue = Color3.fromRGB(255, 255, 255), Callback = function(c) espSettings.AmmoColor = c end }, "ESP_Ammo_Color")
-_makeStateButton(EspBox, "RankESP", "ESP_Rank", false, function(v) espSettings.Rank = v; _syncEspMaster() end)
-local espKatBtn = _makeStateButton(EspBox, "KatanaESP", "ESP_Katana", false, function(v)
+local espDistChk = EspBox:CreateCheckbox({ Name = "DistanceEsp", CurrentValue = false, Callback = function(v) espSettings.Distance = v; _syncEspMaster() end }, "ESP_Distance")
+espDistChk:AddColorPicker({ Name = "Distance Color", CurrentValue = Color3.fromRGB(255, 255, 255), Callback = function(c) espSettings.DistanceColor = c end }, "ESP_Distance_Color")
+local espWepChk = EspBox:CreateCheckbox({ Name = "WeaponESP", CurrentValue = false, Callback = function(v) espSettings.Weapon = v; _syncEspMaster() end }, "ESP_Weapon")
+espWepChk:AddColorPicker({ Name = "Weapon Color", CurrentValue = Color3.fromRGB(255, 255, 255), Callback = function(c) espSettings.WeaponColor = c end }, "ESP_Weapon_Color")
+local espAmmoChk = EspBox:CreateCheckbox({ Name = "AmmoESP", CurrentValue = false, Callback = function(v) espSettings.Ammo = v; _syncEspMaster() end }, "ESP_Ammo")
+espAmmoChk:AddColorPicker({ Name = "Ammo Color", CurrentValue = Color3.fromRGB(255, 255, 255), Callback = function(c) espSettings.AmmoColor = c end }, "ESP_Ammo_Color")
+EspBox:CreateCheckbox({ Name = "RankESP", CurrentValue = false, Callback = function(v) espSettings.Rank = v; _syncEspMaster() end }, "ESP_Rank")
+local espKatChk = EspBox:CreateCheckbox({ Name = "KatanaESP", CurrentValue = false, Callback = function(v)
     espSettings.Katana = v
     if v and getgenv()._ALSL_EnsureParticleHook then getgenv()._ALSL_EnsureParticleHook() end
     _syncEspMaster()
-end)
-espKatBtn:AddColorPicker({ Name = "Katana Color", CurrentValue = Color3.fromRGB(255, 200, 80), Callback = function(c) espSettings.KatanaColor = c end }, "ESP_Katana_Color")
-local espBoneBtn = _makeStateButton(EspBox, "BoneESP", "ESP_Bone", false, function(v) espSettings.Bone = v; _syncEspMaster() end)
-espBoneBtn:AddColorPicker({ Name = "Bone Color", CurrentValue = Color3.fromRGB(255, 255, 255), Callback = function(c) espSettings.BoneColor = c end }, "ESP_Bone_Color")
-local espTrBtn = _makeStateButton(EspBox, "TracerESP", "ESP_Tracer", false, function(v) espSettings.Tracer = v; _syncEspMaster() end)
-espTrBtn:AddColorPicker({ Name = "Tracer Color", CurrentValue = Color3.fromRGB(255, 255, 255), Callback = function(c) espSettings.TracerColor = c end }, "ESP_Tracer_Color")
-local espNameBtn = _makeStateButton(EspBox, "NameESP", "ESP_Name", false, function(v) espSettings.Name = v; _syncEspMaster() end)
-espNameBtn:AddColorPicker({ Name = "Name Color", CurrentValue = Color3.fromRGB(255, 255, 255), Callback = function(c) espSettings.NameColor = c end }, "ESP_Name_Color")
+end }, "ESP_Katana")
+espKatChk:AddColorPicker({ Name = "Katana Color", CurrentValue = Color3.fromRGB(255, 200, 80), Callback = function(c) espSettings.KatanaColor = c end }, "ESP_Katana_Color")
+local espBoneChk = EspBox:CreateCheckbox({ Name = "BoneESP", CurrentValue = false, Callback = function(v) espSettings.Bone = v; _syncEspMaster() end }, "ESP_Bone")
+espBoneChk:AddColorPicker({ Name = "Bone Color", CurrentValue = Color3.fromRGB(255, 255, 255), Callback = function(c) espSettings.BoneColor = c end }, "ESP_Bone_Color")
+local espTrChk = EspBox:CreateCheckbox({ Name = "TracerESP", CurrentValue = false, Callback = function(v) espSettings.Tracer = v; _syncEspMaster() end }, "ESP_Tracer")
+espTrChk:AddColorPicker({ Name = "Tracer Color", CurrentValue = Color3.fromRGB(255, 255, 255), Callback = function(c) espSettings.TracerColor = c end }, "ESP_Tracer_Color")
+local espNameChk = EspBox:CreateCheckbox({ Name = "NameESP", CurrentValue = false, Callback = function(v) espSettings.Name = v; _syncEspMaster() end }, "ESP_Name")
+espNameChk:AddColorPicker({ Name = "Name Color", CurrentValue = Color3.fromRGB(255, 255, 255), Callback = function(c) espSettings.NameColor = c end }, "ESP_Name_Color")
 
 local TeamEspBox = EspTab:CreateGroupbox({ Name = "Team ESP", Column = 2 }, "VIS_TeamESP")
-local teamEspBtn = _makeStateButton(TeamEspBox, "Team ESP", "TESP_Enabled", false, function(v)
+local teamEspChk = TeamEspBox:CreateCheckbox({ Name = "Team ESP", CurrentValue = false, Callback = function(v)
     teamEspSettings.Enabled = v
     if not v then
         for _, c in pairs(teamEspCache) do hidePlayerEspCache(c) end
     end
-end)
-teamEspBtn:AddColorPicker({ Name = "Team Color", CurrentValue = Color3.fromRGB(110, 220, 165), Callback = function(c)
+end }, "TESP_Enabled")
+teamEspChk:AddColorPicker({ Name = "Team Color", CurrentValue = Color3.fromRGB(110, 220, 165), Callback = function(c)
     teamEspSettings.BoxColor = c
     teamEspSettings.NameColor = c
     teamEspSettings.TracerColor = c
@@ -2333,15 +2333,8 @@ end)
 
 local ResTab = VisSec:CreateTab({ Name = "Resolution", Columns = 1 }, "ResTab")
 local ResBox = ResTab:CreateGroupbox({ Name = "Resolution", Column = 1 }, "VIS_Res")
+ResBox:CreateCheckbox({ Name = "Stretch Resolution", CurrentValue = false, Callback = function(v) resEnabled = v end }, "RES_Enabled")
 ResBox:CreateSlider({ Name = "Stretch Scale", Range = { 0.3, 1.5 }, Increment = 0.05, CurrentValue = 0.75, Callback = function(v) resRatio = v end }, "RES_Scale")
-ResBox:CreateButton({ Name = "Apply Resolution", Style = 1, Callback = function()
-    resEnabled = true
-    Starlight:Notification({ Title = "Resolution", Content = "Applied stretch scale: " .. tostring(resRatio), Duration = 2.5 })
-end }, "RES_Apply")
-ResBox:CreateButton({ Name = "Reset Resolution", Style = 2, Callback = function()
-    resEnabled = false
-    Starlight:Notification({ Title = "Resolution", Content = "Resolution reset to default.", Duration = 2.5 })
-end }, "RES_Reset")
 
 -- ==================== MISC ====================
 local _setUnlockAllEnabled, _uaRefreshFn
@@ -3618,10 +3611,9 @@ local MiscSec = Window:CreateTabSection("Misc", true)
 local MiscTab = MiscSec:CreateTab({ Name = "Misc", Columns = 2 }, "MiscTab")
 
 local UnlockBox = MiscTab:CreateGroupbox({ Name = "Unlock All", Column = 1 }, "MISC_UnlockAll")
-UnlockBox:CreateButton({ Name = "Unlock All", Style = 1, Callback = function()
-    if _setUnlockAllEnabled then _setUnlockAllEnabled(true) end
-    Starlight:Notification({ Title = "Unlock All", Content = "Applied Unlock All.", Duration = 2.5 })
-end }, "UA_Apply")
+UnlockBox:CreateCheckbox({ Name = "Unlock All", CurrentValue = false, Callback = function(v)
+    if _setUnlockAllEnabled then _setUnlockAllEnabled(v) end
+end }, "UA_Enabled")
 UnlockBox:CreateButton({ Name = "Refresh", Style = 2, Callback = function()
     if _uaRefreshFn then pcall(_uaRefreshFn) end
     Starlight:Notification({ Title = "Unlock All", Content = "Refreshed.", Duration = 2 })
@@ -3701,11 +3693,10 @@ do
     end
 
     local enforceAutoLoadout
-    _makeStateButton(AutoWepBox, "AutoWeapon", "AW_Enabled", false, function(v)
+    AutoWepBox:CreateCheckbox({ Name = "AutoWeapon", CurrentValue = false, Callback = function(v)
         autoLoadoutEnabled = v
         if v and enforceAutoLoadout then enforceAutoLoadout() end
-        Starlight:Notification({ Title = "AutoWeapon", Content = v and "Enabled AutoWeapon." or "Disabled AutoWeapon.", Duration = 2 })
-    end)
+    end }, "AW_Enabled")
     AutoWepBox:CreateDivider()
 
     local PriDropObj = AutoWepBox:CreateLabel({ Name = "Primary" }, "AW_PriLbl"):AddDropdown({ Options = { "None" }, CurrentOption = { "None" }, Callback = function(opt)
