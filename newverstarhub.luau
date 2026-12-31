@@ -75,14 +75,521 @@ do
 end
 
 -- ========== LOAD STARLIGHT ==========
-local Starlight = nil
-do
-    local fn = loadstring(game:HttpGet("https://raw.githubusercontent.com/ldtktldjadc/TestFeture/refs/heads/main/andoromeda.luau"))
-    if not fn then return end
-    local okSL, resSL = pcall(fn)
-    if not okSL then return end
-    Starlight = resSL
-end
+local Starlight = (function()
+    local Players = game:GetService("Players")
+    local UIS = game:GetService("UserInputService")
+    local GuiService = game:GetService("GuiService")
+    local CoreGui = game:GetService("CoreGui")
+    local LP = Players.LocalPlayer
+
+    local C = {
+        Bg = Color3.fromRGB(13, 13, 15), Side = Color3.fromRGB(17, 18, 21), Top = Color3.fromRGB(17, 18, 21),
+        Group = Color3.fromRGB(21, 22, 26), Elem = Color3.fromRGB(27, 29, 34), ElemHover = Color3.fromRGB(34, 37, 44),
+        Stroke = Color3.fromRGB(45, 47, 55), Light = Color3.fromRGB(255, 255, 255), Med = Color3.fromRGB(165, 165, 165),
+        Dark = Color3.fromRGB(77, 77, 77), Accent = Color3.fromRGB(176, 120, 255),
+    }
+    local FONT = Enum.Font.GothamMedium
+    local FONTB = Enum.Font.GothamBold
+
+    local function setProps(o, p)
+        if not o or not o.Parent then return end
+        for k, v in pairs(p) do o[k] = v end
+    end
+    local function getEnv()
+        if type(getgenv) == "function" then local ok, e = pcall(getgenv); if ok and type(e) == "table" then return e end end
+        return _G
+    end
+    local function guiParent()
+        if type(gethui) == "function" then local ok, h = pcall(gethui); if ok and typeof(h) == "Instance" then return h end end
+        if pcall(function() return CoreGui.Name end) then return CoreGui end
+        return LP:WaitForChild("PlayerGui")
+    end
+    local function new(cls, props, parent)
+        local o = Instance.new(cls)
+        for k, v in pairs(props) do o[k] = v end
+        if parent then o.Parent = parent end
+        return o
+    end
+    local function corner(o, r) return new("UICorner", { CornerRadius = UDim.new(0, r or 6) }, o) end
+    local function stroke(o, col, th) return new("UIStroke", { Color = col or C.Stroke, Thickness = th or 1, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, o) end
+    local function label(parent, text, size, col, font, xa)
+        return new("TextLabel", {
+            BackgroundTransparency = 1, Text = tostring(text or ""), TextSize = size or 13, TextColor3 = col or C.Light,
+            Font = font or FONT, TextXAlignment = xa or Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd,
+        }, parent)
+    end
+
+    local Starlight = {
+        WindowKeybind = "K", Minimized = false, Maximized = false, Instance = nil, Window = nil,
+        CurrentTheme = { Foregrounds = { Light = C.Light, Medium = C.Med, Dark = C.Dark } },
+    }
+    local _conns = {}
+    local function track(c) _conns[#_conns + 1] = c; return c end
+
+    function Starlight:Destroy()
+        for i = #_conns, 1, -1 do local c = _conns[i]; _conns[i] = nil; if c and c.Connected then c:Disconnect() end end
+        if self.Instance and self.Instance.Parent then self.Instance:Destroy() end
+        self.Instance = nil; self.Window = nil
+    end
+
+    function Starlight:CreateWindow(cfg)
+        cfg = cfg or {}
+        local parent = guiParent()
+        for _, ch in ipairs(parent:GetChildren()) do
+            if ch:IsA("ScreenGui") and ch.Name == "Starlight V2" then ch:Destroy() end
+        end
+        local gui = new("ScreenGui", { Name = "Starlight V2", ResetOnSpawn = false, IgnoreGuiInset = true, ZIndexBehavior = Enum.ZIndexBehavior.Sibling, DisplayOrder = 50 })
+        Starlight.Instance = gui; Starlight.Minimized = false; Starlight.Maximized = false
+
+        local baseW, baseH = 760, 470
+        if typeof(cfg.DefaultSize) == "UDim2" and cfg.DefaultSize.X.Offset > 0 then baseW, baseH = cfg.DefaultSize.X.Offset, cfg.DefaultSize.Y.Offset end
+        local main = new("Frame", { Name = "MainWindow", Size = UDim2.fromOffset(baseW, baseH), BackgroundColor3 = C.Bg, BorderSizePixel = 0, ClipsDescendants = true }, gui)
+        corner(main, 8); stroke(main)
+        Starlight.Window = { Instance = main }
+
+        local popups = new("Frame", { Name = "PopupOverlay", BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), ZIndex = 100 }, gui)
+
+        local side = new("Frame", { Name = "Sidebar", Size = UDim2.new(0, 170, 1, 0), BackgroundColor3 = C.Side, BorderSizePixel = 0 }, main)
+        local title = label(side, cfg.Name or "Starlight", 17, C.Light, FONTB)
+        title.Size = UDim2.new(1, -24, 0, 40); title.Position = UDim2.fromOffset(14, 6)
+        local nav = new("ScrollingFrame", { Name = "Navigation", BackgroundTransparency = 1, BorderSizePixel = 0, Position = UDim2.fromOffset(0, 50), Size = UDim2.new(1, 0, 1, -112), ScrollBarThickness = 0, CanvasSize = UDim2.new() }, side)
+        local navLay = new("UIListLayout", { Padding = UDim.new(0, 2), SortOrder = Enum.SortOrder.LayoutOrder }, nav)
+        navLay:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function() nav.CanvasSize = UDim2.fromOffset(0, navLay.AbsoluteContentSize.Y + 6) end)
+        local plr = new("Frame", { Name = "Player", BackgroundTransparency = 1, Position = UDim2.new(0, 0, 1, -58), Size = UDim2.new(1, 0, 0, 58) }, side)
+        local pn = label(plr, LP.DisplayName, 13, C.Light, FONTB); pn.Position = UDim2.fromOffset(14, 12); pn.Size = UDim2.new(1, -22, 0, 16)
+        local pu = label(plr, "@" .. LP.Name, 11, C.Med); pu.Position = UDim2.fromOffset(14, 29); pu.Size = UDim2.new(1, -22, 0, 14)
+
+        local top = new("Frame", { Name = "Topbar", Position = UDim2.fromOffset(170, 0), Size = UDim2.new(1, -170, 0, 40), BackgroundColor3 = C.Top, BorderSizePixel = 0 }, main)
+        local sub = label(top, cfg.Subtitle or "", 13, C.Med); sub.Position = UDim2.fromOffset(14, 0); sub.Size = UDim2.new(1, -130, 1, 0)
+        local function ctl(txt, x)
+            local b = new("TextButton", { Text = txt, Font = FONTB, TextSize = 16, TextColor3 = C.Med, BackgroundTransparency = 1, Size = UDim2.fromOffset(34, 40), Position = UDim2.new(1, x, 0, 0), AutoButtonColor = false }, top)
+            b.MouseEnter:Connect(function() b.TextColor3 = C.Light end)
+            b.MouseLeave:Connect(function() b.TextColor3 = C.Med end)
+            return b
+        end
+        local bClose, bMax, bMin = ctl("×", -36), ctl("□", -70), ctl("–", -104)
+
+        local pages = new("Frame", { Name = "Elements", BackgroundTransparency = 1, Position = UDim2.fromOffset(180, 46), Size = UDim2.new(1, -190, 1, -56) }, main)
+
+        local mobile = new("TextButton", { Name = "MobileToggle", Text = "≡", Font = FONTB, TextSize = 24, TextColor3 = C.Light, BackgroundColor3 = C.Side, Size = UDim2.fromOffset(44, 44), Position = UDim2.new(0, 14, 0.5, -22), Visible = UIS.TouchEnabled, AutoButtonColor = false, ZIndex = 60 }, gui)
+        corner(mobile, 22); stroke(mobile, C.Accent)
+
+        local pMove, pEnd
+        track(UIS.InputChanged:Connect(function(i)
+            if pMove and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then pMove(i.Position) end
+        end))
+        track(UIS.InputEnded:Connect(function(i)
+            if (pMove or pEnd) and (i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch) then
+                local e = pEnd; pMove = nil; pEnd = nil; if e then e() end
+            end
+        end))
+        local function isDown(i) return i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch end
+
+        local function vp() local c = workspace.CurrentCamera; return c and c.ViewportSize or Vector2.new(1280, 720) end
+        local function inset() local ok, v = pcall(function() return GuiService:GetGuiInset().Y end); return ok and v or 0 end
+        local savedSize, savedPos
+        local function fit(center)
+            local v, iy = vp(), inset()
+            if Starlight.Maximized then return end
+            local w = math.min(main.Size.X.Offset, math.max(320, v.X - 24))
+            local h = math.min(main.Size.Y.Offset, math.max(240, v.Y - iy - 30))
+            main.Size = UDim2.fromOffset(w, h)
+            if center then main.Position = UDim2.fromOffset(math.floor((v.X - w) / 2), math.floor(iy + (v.Y - iy - h) / 2))
+            else main.Position = UDim2.fromOffset(math.clamp(main.Position.X.Offset, 0, math.max(0, v.X - w)), math.clamp(main.Position.Y.Offset, iy, math.max(iy, v.Y - h))) end
+            savedSize, savedPos = main.Size, main.Position
+        end
+        fit(true)
+        local function hookCam()
+            local c = workspace.CurrentCamera
+            if c then track(c:GetPropertyChangedSignal("ViewportSize"):Connect(function() fit(false) end)) end
+        end
+        hookCam(); track(workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(hookCam))
+
+        local function setMax(m, fromDrag)
+            if m == Starlight.Maximized then return end
+            Starlight.Maximized = m
+            if m then
+                savedSize, savedPos = main.Size, main.Position
+                main.Size = UDim2.new(1, -2, 1, -(inset() + 2))
+                main.Position = UDim2.fromOffset(1, inset() + 1)
+            else
+                main.Size = savedSize
+                if not fromDrag then main.Position = savedPos end
+            end
+        end
+        local ddPop, cpPop, ddOwner, cpAnchor
+        local function closeDd() if ddPop and ddPop.Visible then ddPop.Visible = false; ddOwner = nil end end
+        local function setMin(h)
+            h = not not h; Starlight.Minimized = h
+            closeDd(); if cpPop then cpPop.Visible = false end
+            if h then
+                main.Visible = false; mobile.Visible = true
+            else
+                main.Visible = true; if not UIS.TouchEnabled then mobile.Visible = false end
+            end
+        end
+        bClose.MouseButton1Click:Connect(function() Starlight:Destroy() end)
+        bMin.MouseButton1Click:Connect(function() setMin(true) end)
+        bMax.MouseButton1Click:Connect(function() setMax(not Starlight.Maximized, false) end)
+
+        local function dragHandle(h)
+            h.InputBegan:Connect(function(i)
+                if not isDown(i) then return end
+                if Starlight.Maximized then setMax(false, true) end
+                local s0, p0 = i.Position, main.Position
+                pMove = function(p) local d = p - s0; main.Position = UDim2.new(p0.X.Scale, p0.X.Offset + d.X, p0.Y.Scale, p0.Y.Offset + d.Y); savedPos = main.Position end
+            end)
+        end
+        dragHandle(top); dragHandle(side)
+
+        local rs = new("TextButton", { Text = "", BackgroundTransparency = 1, AnchorPoint = Vector2.new(1, 1), Position = UDim2.fromScale(1, 1), Size = UDim2.fromOffset(24, 24), ZIndex = 20 }, main)
+        new("TextLabel", { Text = "◢", BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), TextColor3 = C.Dark, TextSize = 12, Font = FONT, ZIndex = 21 }, rs)
+        rs.InputBegan:Connect(function(i)
+            if not isDown(i) or Starlight.Maximized then return end
+            local s0, z0 = i.Position, main.AbsoluteSize
+            pMove = function(p)
+                local v, d = vp(), p - s0
+                main.Size = UDim2.fromOffset(math.clamp(math.floor(z0.X + d.X), 380, math.max(380, v.X - 8)), math.clamp(math.floor(z0.Y + d.Y), 260, math.max(260, v.Y - 20)))
+                savedSize = main.Size
+            end
+        end)
+
+        mobile.InputBegan:Connect(function(i)
+            if not isDown(i) then return end
+            local s0, p0, moved = i.Position, mobile.Position, false
+            pMove = function(p) local d = p - s0; if d.Magnitude > 8 then moved = true end if moved then mobile.Position = UDim2.new(p0.X.Scale, p0.X.Offset + d.X, p0.Y.Scale, p0.Y.Offset + d.Y) end end
+            pEnd = function() if not moved then setMin(not Starlight.Minimized) end end
+        end)
+
+        track(UIS.InputBegan:Connect(function(i, gp)
+            if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+                local p = i.Position
+                local function inside(o) local a, s = o.AbsolutePosition, o.AbsoluteSize; return p.X >= a.X and p.X <= a.X + s.X and p.Y >= a.Y and p.Y <= a.Y + s.Y end
+                if cpPop and cpPop.Visible and not inside(cpPop) and not (cpAnchor and cpAnchor.Parent and inside(cpAnchor)) then cpPop.Visible = false end
+                if ddPop and ddPop.Visible and not inside(ddPop) and not (ddOwner and ddOwner.Parent and inside(ddOwner)) then closeDd() end
+            end
+            if gp or getEnv()._ALSL_PickingMenuKey then return end
+            local kb = Starlight.WindowKeybind
+            if type(kb) == "string" and kb ~= "" then
+                local kc = Enum.KeyCode[kb]
+                if kc and i.KeyCode == kc then setMin(not Starlight.Minimized) end
+            end
+        end))
+
+        ddPop = new("ScrollingFrame", { Name = "DropdownPopup", Visible = false, BackgroundColor3 = C.Group, BorderSizePixel = 0, ScrollBarThickness = 3, ScrollBarImageColor3 = C.Accent, CanvasSize = UDim2.new(), ZIndex = 120, ClipsDescendants = true }, popups)
+        corner(ddPop, 6); stroke(ddPop)
+        local ddLay = new("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 2) }, ddPop)
+        new("UIPadding", { PaddingTop = UDim.new(0, 4), PaddingBottom = UDim.new(0, 4), PaddingLeft = UDim.new(0, 4), PaddingRight = UDim.new(0, 4) }, ddPop)
+        ddLay:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function() ddPop.CanvasSize = UDim2.fromOffset(0, ddLay.AbsoluteContentSize.Y + 8) end)
+
+        cpPop = new("Frame", { Name = "SharedColorPicker", Visible = false, Size = UDim2.fromOffset(220, 196), BackgroundColor3 = C.Group, BorderSizePixel = 0, ZIndex = 130 }, popups)
+        corner(cpPop, 8); stroke(cpPop)
+        local sv = new("TextButton", { Text = "", AutoButtonColor = false, Position = UDim2.fromOffset(10, 10), Size = UDim2.fromOffset(172, 134), BackgroundColor3 = Color3.fromHSV(0, 1, 1), BorderSizePixel = 0, ZIndex = 131 }, cpPop)
+        corner(sv, 5)
+        local so = new("Frame", { Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.new(1, 1, 1), BorderSizePixel = 0, ZIndex = 132 }, sv); corner(so, 5)
+        new("UIGradient", { Transparency = NumberSequence.new(0, 1) }, so)
+        local vo = new("Frame", { Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.new(0, 0, 0), BorderSizePixel = 0, ZIndex = 133 }, sv); corner(vo, 5)
+        new("UIGradient", { Rotation = 90, Transparency = NumberSequence.new(1, 0) }, vo)
+        local dot = new("Frame", { Size = UDim2.fromOffset(10, 10), AnchorPoint = Vector2.new(0.5, 0.5), BackgroundColor3 = Color3.new(1, 1, 1), BorderSizePixel = 0, ZIndex = 135 }, sv)
+        corner(dot, 5); stroke(dot, Color3.new(0, 0, 0), 1.5)
+        local hue = new("TextButton", { Text = "", AutoButtonColor = false, Position = UDim2.fromOffset(192, 10), Size = UDim2.fromOffset(18, 134), BackgroundColor3 = Color3.new(1, 1, 1), BorderSizePixel = 0, ZIndex = 131 }, cpPop)
+        corner(hue, 5)
+        new("UIGradient", { Rotation = 90, Color = ColorSequence.new({
+            ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 0, 0)), ColorSequenceKeypoint.new(0.17, Color3.fromRGB(255, 255, 0)),
+            ColorSequenceKeypoint.new(0.33, Color3.fromRGB(0, 255, 0)), ColorSequenceKeypoint.new(0.5, Color3.fromRGB(0, 255, 255)),
+            ColorSequenceKeypoint.new(0.67, Color3.fromRGB(0, 0, 255)), ColorSequenceKeypoint.new(0.83, Color3.fromRGB(255, 0, 255)),
+            ColorSequenceKeypoint.new(1, Color3.fromRGB(255, 0, 0)) }) }, hue)
+        local hind = new("Frame", { Size = UDim2.new(1, 2, 0, 4), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0), BackgroundColor3 = Color3.new(1, 1, 1), BorderSizePixel = 0, ZIndex = 135 }, hue)
+        local hex = new("TextBox", { Position = UDim2.fromOffset(10, 154), Size = UDim2.fromOffset(200, 30), BackgroundColor3 = C.Elem, BorderSizePixel = 0, Font = FONT, TextSize = 13, TextColor3 = C.Light, ClearTextOnFocus = false, Text = "", ZIndex = 132 }, cpPop)
+        corner(hex, 5)
+        local cp = { h = 0, s = 1, v = 1, cb = nil }
+        local function cpSync(fire)
+            local col = Color3.fromHSV(cp.h, cp.s, cp.v)
+            sv.BackgroundColor3 = Color3.fromHSV(cp.h, 1, 1)
+            dot.Position = UDim2.fromScale(cp.s, 1 - cp.v); hind.Position = UDim2.fromScale(0.5, cp.h)
+            hex.Text = string.format("#%02X%02X%02X", math.floor(col.R * 255 + 0.5), math.floor(col.G * 255 + 0.5), math.floor(col.B * 255 + 0.5))
+            if fire and cp.cb then cp.cb(col) end
+        end
+        local function svUpd(p) local a, s = sv.AbsolutePosition, sv.AbsoluteSize; if s.X <= 0 then return end cp.s = math.clamp((p.X - a.X) / s.X, 0, 1); cp.v = math.clamp(1 - (p.Y - a.Y) / s.Y, 0, 1); cpSync(true) end
+        local function huUpd(p) local a, s = hue.AbsolutePosition, hue.AbsoluteSize; if s.Y <= 0 then return end cp.h = math.clamp((p.Y - a.Y) / s.Y, 0, 1); cpSync(true) end
+        sv.InputBegan:Connect(function(i) if isDown(i) then svUpd(i.Position); pMove = svUpd end end)
+        hue.InputBegan:Connect(function(i) if isDown(i) then huUpd(i.Position); pMove = huUpd end end)
+        hex.FocusLost:Connect(function()
+            local r = hex.Text:gsub("#", ""):gsub("%s+", "")
+            if #r == 6 then
+                local a, b, c = tonumber(r:sub(1, 2), 16), tonumber(r:sub(3, 4), 16), tonumber(r:sub(5, 6), 16)
+                if a and b and c then cp.h, cp.s, cp.v = Color3.fromRGB(a, b, c):ToHSV(); cpSync(true); return end
+            end
+            cpSync(false)
+        end)
+        local function openCp(btn, col, cb)
+            if cpPop.Visible and cpAnchor == btn then cpPop.Visible = false; return end
+            closeDd(); cpAnchor = btn; cp.cb = cb; cp.h, cp.s, cp.v = col:ToHSV(); cpSync(false)
+            local bp, bs, v = btn.AbsolutePosition, btn.AbsoluteSize, vp()
+            cpPop.Position = UDim2.fromOffset(math.clamp(bp.X - 200, 8, math.max(8, v.X - 228)), math.clamp(bp.Y + bs.Y + 6, 8, math.max(8, v.Y - 204)))
+            cpPop.Visible = true
+        end
+
+        local Window = { Instance = main }
+        local tabs, active = {}, nil
+        local function paintTab(t, on)
+            setProps(t.btn, { BackgroundTransparency = on and 0.5 or 1 })
+            setProps(t.txt, { TextColor3 = on and C.Light or C.Med })
+            setProps(t.bar, { BackgroundTransparency = on and 0 or 1 })
+        end
+        local function select(t)
+            if active == t then return end
+            closeDd(); cpPop.Visible = false; active = t
+            for _, x in ipairs(tabs) do x.Active = (x == t); x.page.Visible = (x == t); paintTab(x, x == t) end
+        end
+
+        local secOrder = 0
+        function Window:CreateTabSection(name, showHeader)
+            secOrder += 1
+            local sec = new("Frame", { Name = "Section_" .. tostring(name), BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, LayoutOrder = secOrder }, nav)
+            new("UIListLayout", { Padding = UDim.new(0, 2), SortOrder = Enum.SortOrder.LayoutOrder }, sec)
+            if showHeader ~= false and name and name ~= "" then
+                local h = label(sec, string.upper(tostring(name)), 10, C.Dark, FONTB); h.Size = UDim2.new(1, -24, 0, 20); h.LayoutOrder = 0
+                new("UIPadding", { PaddingLeft = UDim.new(0, 14) }, h)
+            end
+            local TS = { Instance = sec }
+            local tabN = 0
+            function TS:CreateTab(tc, idx)
+                tc = tc or {}; tabN += 1
+                local cols = tonumber(tc.Columns) or 2
+                local btn = new("TextButton", { Name = "TAB_" .. tostring(idx or tc.Name), Text = "", AutoButtonColor = false, Size = UDim2.new(1, -16, 0, 32), BackgroundColor3 = C.Elem, BackgroundTransparency = 1, LayoutOrder = tabN }, sec)
+                corner(btn, 6)
+                local bar = new("Frame", { Size = UDim2.fromOffset(3, 16), Position = UDim2.new(0, 0, 0.5, -8), BackgroundColor3 = C.Accent, BackgroundTransparency = 1, BorderSizePixel = 0 }, btn); corner(bar, 2)
+                local txt = label(btn, tc.Name or "Tab", 13, C.Med); txt.Position = UDim2.fromOffset(14, 0); txt.Size = UDim2.new(1, -20, 1, 0)
+                local page = new("Frame", { Name = "PAGE_" .. tostring(idx or tc.Name), BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), Visible = false }, pages)
+                local colFrames = {}
+                for c = 1, cols do
+                    local sf = new("ScrollingFrame", { Name = "Column_" .. c, BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 3, ScrollBarImageColor3 = C.Dark,
+                        Position = UDim2.new((c - 1) / cols, c == 1 and 0 or 4, 0, 0), Size = UDim2.new(1 / cols, -4, 1, 0), CanvasSize = UDim2.new() }, page)
+                    local ll = new("UIListLayout", { Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder }, sf)
+                    ll:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function() sf.CanvasSize = UDim2.fromOffset(0, ll.AbsoluteContentSize.Y + 12) end)
+                    colFrames[c] = sf
+                end
+                local T = { Active = false, btn = btn, bar = bar, txt = txt, page = page, Instances = { Button = btn, Page = page } }
+                tabs[#tabs + 1] = T
+                btn.MouseButton1Click:Connect(function() select(T) end)
+                btn.MouseEnter:Connect(function() if not T.Active then txt.TextColor3 = C.Light end end)
+                btn.MouseLeave:Connect(function() if not T.Active then txt.TextColor3 = C.Med end end)
+                if #tabs == 1 then select(T) end
+
+                local gbN = 0
+                function T:CreateGroupbox(gc, gidx)
+                    gc = gc or {}; gbN += 1
+                    local col = colFrames[math.clamp(tonumber(gc.Column) or 1, 1, cols)]
+                    local gb = new("Frame", { Name = "GB_" .. tostring(gidx or gc.Name), BackgroundColor3 = C.Group, BorderSizePixel = 0, Size = UDim2.new(1, -6, 0, 40), LayoutOrder = gbN }, col)
+                    corner(gb, 6); stroke(gb)
+                    local hd = label(gb, gc.Name or "", 13, C.Light, FONTB); hd.Position = UDim2.fromOffset(12, 0); hd.Size = UDim2.new(1, -24, 0, 30)
+                    local body = new("Frame", { Name = "PART_Content", BackgroundTransparency = 1, Position = UDim2.fromOffset(8, 30), Size = UDim2.new(1, -16, 0, 0) }, gb)
+                    local bl = new("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder }, body)
+                    local lastH = -1
+                    local function sync()
+                        local h = math.floor(bl.AbsoluteContentSize.Y)
+                        if h == lastH then return end
+                        lastH = h; body.Size = UDim2.new(1, -16, 0, h); gb.Size = UDim2.new(1, -6, 0, h + 40)
+                    end
+                    bl:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(sync)
+                    local G = { Instance = gb }
+                    local ord = 0
+                    local function row(h)
+                        ord += 1
+                        return new("Frame", { BackgroundColor3 = C.Elem, BackgroundTransparency = 1, BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, h or 30), LayoutOrder = ord }, body)
+                    end
+                    local function elemContainer(r)
+                        local ec = new("Frame", { Name = "ElementContainer", BackgroundTransparency = 1, AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -52, 0.5, 0), Size = UDim2.fromOffset(0, 22), AutomaticSize = Enum.AutomaticSize.X }, r)
+                        new("UIListLayout", { FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 6), HorizontalAlignment = Enum.HorizontalAlignment.Right, VerticalAlignment = Enum.VerticalAlignment.Center }, ec)
+                        return ec
+                    end
+
+                    local function addColor(r, ccfg, cidx)
+                        ccfg = ccfg or {}
+                        local colr = typeof(ccfg.CurrentValue) == "Color3" and ccfg.CurrentValue or Color3.new(1, 1, 1)
+                        local b = new("TextButton", { Name = "SWATCH_" .. tostring(cidx or "CP"), Text = "", AutoButtonColor = false, BackgroundColor3 = colr, Size = UDim2.fromOffset(20, 20) }, r:FindFirstChild("ElementContainer") or elemContainer(r))
+                        corner(b, 5); stroke(b)
+                        local o = { Instance = b, Values = ccfg }
+                        local function apply(c, fire) colr = c; ccfg.CurrentValue = c; b.BackgroundColor3 = c; if fire and ccfg.Callback then ccfg.Callback(c) end end
+                        b.MouseButton1Click:Connect(function() openCp(b, colr, function(c) apply(c, true) end) end)
+                        function o:Set(n) if type(n) == "table" and typeof(n.CurrentValue) == "Color3" then apply(n.CurrentValue, false) end end
+                        return o
+                    end
+
+                    function G:CreateToggle(ec, eidx)
+                        ec = ec or {}
+                        local val = not not ec.CurrentValue
+                        local r = row(30); r.Name = "TOGGLE_" .. tostring(eidx or ec.Name)
+                        local hl = label(r, ec.Name or "Toggle", 13, C.Light); hl.Position = UDim2.fromOffset(6, 0); hl.Size = UDim2.new(1, -70, 1, 0)
+                        local sw = new("Frame", { Name = "Switch", AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -4, 0.5, 0), Size = UDim2.fromOffset(40, 20), BackgroundColor3 = C.Accent, BackgroundTransparency = 1, BorderSizePixel = 0 }, r)
+                        corner(sw, 10); local st = stroke(sw, C.Med)
+                        local kn = new("Frame", { AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 3, 0.5, 0), Size = UDim2.fromOffset(14, 14), BackgroundColor3 = C.Med, BorderSizePixel = 0 }, sw); corner(kn, 7)
+                        local hit = new("TextButton", { Name = "Interact", Text = "", BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1) }, r)
+                        local function paint()
+                            if val then
+                                sw.BackgroundTransparency = 0; st.Color = C.Accent
+                                kn.Position = UDim2.new(0, 23, 0.5, 0); kn.BackgroundColor3 = C.Light
+                            else
+                                sw.BackgroundTransparency = 1; st.Color = C.Med
+                                kn.Position = UDim2.new(0, 3, 0.5, 0); kn.BackgroundColor3 = C.Med
+                            end
+                        end
+                        paint()
+                        local function set(v, fire) v = not not v; if v == val then return end val = v; ec.CurrentValue = v; paint(); if fire and ec.Callback then ec.Callback(v) end end
+                        hit.MouseButton1Click:Connect(function() set(not val, true) end)
+                        local o = { Instance = r, Values = ec }
+                        function o:Set(n) if type(n) ~= "table" then return end if n.Name then ec.Name = n.Name; hl.Text = tostring(n.Name) end if n.CurrentValue ~= nil then set(n.CurrentValue, false) end end
+                        function o:AddColorPicker(c, ci) return addColor(r, c, ci) end
+                        return o
+                    end
+
+                    function G:CreateSlider(ec, eidx)
+                        ec = ec or {}
+                        local rg = ec.Range or { 0, 100 }
+                        local mn, mx, inc = tonumber(rg[1]) or 0, tonumber(rg[2]) or 100, tonumber(ec.Increment) or 1
+                        local val = math.clamp(tonumber(ec.CurrentValue) or mn, mn, mx)
+                        local r = row(44); r.Name = "SLIDER_" .. tostring(eidx or ec.Name)
+                        local hl = label(r, ec.Name or "Slider", 13, C.Light); hl.Position = UDim2.fromOffset(6, 0); hl.Size = UDim2.new(1, -100, 0, 22)
+                        local vb = new("TextBox", { Name = "input", BackgroundTransparency = 1, Text = tostring(val), Font = FONT, TextSize = 12, TextColor3 = C.Med, ClearTextOnFocus = false, TextXAlignment = Enum.TextXAlignment.Right, AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -4, 0, 0), Size = UDim2.fromOffset(80, 22) }, r)
+                        local bk = new("Frame", { Name = "PART_Backdrop", BackgroundColor3 = C.Elem, BorderSizePixel = 0, Position = UDim2.fromOffset(6, 28), Size = UDim2.new(1, -12, 0, 8) }, r); corner(bk, 4)
+                        local pg = new("Frame", { Name = "PART_Progress", BackgroundColor3 = C.Accent, BorderSizePixel = 0, Size = UDim2.fromScale(0, 1) }, bk); corner(pg, 4)
+                        local kn = new("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(1, 0.5), Size = UDim2.fromOffset(12, 12), BackgroundColor3 = C.Light, BorderSizePixel = 0 }, pg); corner(kn, 6)
+                        local hit = new("TextButton", { Name = "Interact", Text = "", BackgroundTransparency = 1, Position = UDim2.fromOffset(0, 22), Size = UDim2.new(1, 0, 0, 22) }, r)
+                        local function snap(n) local s = mn + math.floor((n - mn) / inc + 0.5) * inc; if inc < 1 then s = math.floor(s * 1000 + 0.5) / 1000 end return math.clamp(s, mn, mx) end
+                        local function paint()
+                            local a = (mx > mn) and (val - mn) / (mx - mn) or 0
+                            pg.Size = UDim2.fromScale(a, 1)
+                            vb.Text = tostring(val)
+                        end
+                        paint()
+                        local function set(n, fire) local v = snap(n); if math.abs(v - val) < 1e-6 then paint() return end val = v; ec.CurrentValue = v; paint(); if fire and ec.Callback then ec.Callback(v) end end
+                        local function fromPos(p) local a, s = bk.AbsolutePosition, bk.AbsoluteSize; if s.X <= 0 then return end set(mn + math.clamp((p.X - a.X) / s.X, 0, 1) * (mx - mn), true) end
+                        hit.InputBegan:Connect(function(i) if isDown(i) then fromPos(i.Position); pMove = fromPos end end)
+                        vb.FocusLost:Connect(function() local n = tonumber(vb.Text); if n then set(n, true) else paint() end end)
+                        local o = { Instance = r, Values = ec }
+                        function o:Set(n) if type(n) ~= "table" then return end if n.Name then ec.Name = n.Name; hl.Text = tostring(n.Name) end if n.CurrentValue ~= nil then local x = tonumber(n.CurrentValue); if x then set(x, false) end end end
+                        return o
+                    end
+
+                    function G:CreateButton(ec, eidx)
+                        ec = ec or {}
+                        local r = row(30); r.Name = "BTN_" .. tostring(eidx or ec.Name)
+                        local bd = new("Frame", { Name = "PART_Backdrop", Size = UDim2.new(1, 0, 1, 0), BackgroundColor3 = C.Elem, BorderSizePixel = 0 }, r)
+                        corner(bd, 6); local st = stroke(bd)
+                        local hw = new("Frame", { Name = "Header", BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1) }, bd)
+                        local hl = label(hw, ec.Name or "Button", 13, C.Light, FONT, Enum.TextXAlignment.Center); hl.Name = "Header"; hl.Size = UDim2.fromScale(1, 1)
+                        local hit = new("TextButton", { Name = "Interact", Text = "", BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1) }, r)
+                        local hov = false
+                        hit.MouseEnter:Connect(function() hov = true; bd.BackgroundColor3 = C.ElemHover; st.Color = C.Dark end)
+                        hit.MouseLeave:Connect(function() hov = false; bd.BackgroundColor3 = C.Elem; st.Color = C.Stroke end)
+                        hit.MouseButton1Down:Connect(function() bd.BackgroundColor3 = C.Stroke end)
+                        hit.MouseButton1Up:Connect(function() bd.BackgroundColor3 = hov and C.ElemHover or C.Elem end)
+                        hit.MouseButton1Click:Connect(function() if ec.Callback then ec.Callback() end end)
+                        local o = { Instance = r, Values = ec }
+                        function o:Set(n) if type(n) == "table" and n.Name then ec.Name = n.Name; hl.Text = tostring(n.Name) end end
+                        return o
+                    end
+
+                    function G:CreateLabel(ec, eidx)
+                        ec = ec or {}
+                        local r = row(30); r.Name = "LBL_" .. tostring(eidx or ec.Name)
+                        local hl = label(r, ec.Name or "", 13, C.Light); hl.Name = "Header"; hl.Position = UDim2.fromOffset(6, 0); hl.Size = UDim2.new(1, -140, 1, 0)
+                        local o = { Instance = r, Values = ec }
+                        function o:Set(n) if type(n) == "table" and n.Name then ec.Name = n.Name; hl.Text = tostring(n.Name) end end
+                        function o:AddColorPicker(c, ci) return addColor(r, c, ci) end
+                        function o:AddDropdown(dc, didx)
+                            dc = dc or {}
+                            local opts = dc.Options or {}
+                            local multi = not not dc.MultipleOptions
+                            local cur = {}
+                            if type(dc.CurrentOption) == "table" then for _, v in ipairs(dc.CurrentOption) do cur[#cur + 1] = v end elseif dc.CurrentOption ~= nil then cur[1] = dc.CurrentOption end
+                            hl.Size = UDim2.new(1, -140, 1, 0)
+                            local dd = new("TextButton", { Name = "Dropdown", Text = "", AutoButtonColor = false, AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -2, 0.5, 0), Size = UDim2.fromOffset(128, 24), BackgroundColor3 = C.Elem, BorderSizePixel = 0 }, r)
+                            corner(dd, 5); local st = stroke(dd)
+                            local dh = label(dd, "", 12, C.Light); dh.Name = "Header"; dh.Position = UDim2.fromOffset(8, 0); dh.Size = UDim2.new(1, -24, 1, 0)
+                            new("TextLabel", { BackgroundTransparency = 1, Text = "▾", TextColor3 = C.Med, TextSize = 12, Font = FONT, AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -6, 0.5, 0), Size = UDim2.fromOffset(12, 12) }, dd)
+                            local function head() dh.Text = (#cur == 0) and tostring(dc.Placeholder or "--") or table.concat(cur, ", ") end
+                            head()
+                            local function sel(v) return table.find(cur, v) ~= nil end
+                            dd.MouseEnter:Connect(function() st.Color = C.Dark end)
+                            dd.MouseLeave:Connect(function() st.Color = C.Stroke end)
+                            local function paintOpt(b, on)
+                                b.BackgroundTransparency = on and 0.5 or 1
+                                b.TextColor3 = on and C.Light or C.Med
+                            end
+                            dd.MouseButton1Click:Connect(function()
+                                if ddPop.Visible and ddOwner == dd then closeDd() return end
+                                cpPop.Visible = false; ddOwner = dd
+                                for _, c in ipairs(ddPop:GetChildren()) do if c:IsA("TextButton") then c:Destroy() end end
+                                for n, o2 in ipairs(opts) do
+                                    local b = new("TextButton", { Name = "OPTION_" .. tostring(o2), Text = "   " .. tostring(o2), AutoButtonColor = false, Font = FONT, TextSize = 12, TextColor3 = C.Med, TextXAlignment = Enum.TextXAlignment.Left, BackgroundColor3 = C.Elem, BackgroundTransparency = 1, BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, 26), LayoutOrder = n, ZIndex = 121 }, ddPop)
+                                    corner(b, 4); paintOpt(b, sel(o2))
+                                    b.MouseButton1Click:Connect(function()
+                                        if multi then
+                                            local f = table.find(cur, o2); if f then table.remove(cur, f) else cur[#cur + 1] = o2 end
+                                            paintOpt(b, sel(o2))
+                                        else cur = { o2 }; closeDd() end
+                                        dc.CurrentOption = cur; head()
+                                        if dc.Callback then dc.Callback(cur) end
+                                    end)
+                                end
+                                local h = math.clamp(#opts * 28 + 8, 36, 180)
+                                local a, s, v = dd.AbsolutePosition, dd.AbsoluteSize, vp()
+                                local w = math.max(140, math.ceil(s.X))
+                                local py = a.Y + s.Y + 4; if py + h > v.Y - 8 then py = math.max(8, a.Y - h - 4) end
+                                ddPop.Position = UDim2.fromOffset(math.clamp(a.X, 8, math.max(8, v.X - w - 8)), py)
+                                ddPop.Size = UDim2.fromOffset(w, h); ddPop.Visible = true
+                            end)
+                            local d = { Instance = dd, Values = dc }
+                            function d:Set(n)
+                                if type(n) ~= "table" then return end
+                                if type(n.Options) == "table" then opts = n.Options; dc.Options = opts end
+                                if n.CurrentOption ~= nil then cur = {}; if type(n.CurrentOption) == "table" then for _, v in ipairs(n.CurrentOption) do cur[#cur + 1] = v end else cur[1] = n.CurrentOption end dc.CurrentOption = cur end
+                                head(); if ddOwner == dd then closeDd() end
+                            end
+                            return d
+                        end
+                        return o
+                    end
+
+                    function G:CreateInput(ec, eidx)
+                        ec = ec or {}
+                        local r = row(52); r.Name = "INPUT_" .. tostring(eidx or ec.Name)
+                        local hl = label(r, ec.Name or "Input", 13, C.Light); hl.Position = UDim2.fromOffset(6, 0); hl.Size = UDim2.new(1, -12, 0, 20)
+                        local bd = new("Frame", { Name = "PART_Backdrop", Position = UDim2.fromOffset(0, 22), Size = UDim2.new(1, 0, 0, 28), BackgroundColor3 = C.Elem, BorderSizePixel = 0 }, r)
+                        corner(bd, 5); local st = stroke(bd)
+                        local bx = new("TextBox", { Name = "PART_Input", BackgroundTransparency = 1, Position = UDim2.fromOffset(8, 0), Size = UDim2.new(1, -16, 1, 0), Font = FONT, TextSize = 12, TextColor3 = C.Light, PlaceholderColor3 = C.Dark, PlaceholderText = tostring(ec.PlaceholderText or ""), Text = tostring(ec.CurrentValue or ""), TextXAlignment = Enum.TextXAlignment.Left, ClearTextOnFocus = not not ec.RemoveTextOnFocus }, bd)
+                        bx.Focused:Connect(function() st.Color = C.Accent end)
+                        if not ec.Enter then bx:GetPropertyChangedSignal("Text"):Connect(function() ec.CurrentValue = bx.Text; if ec.Callback then ec.Callback(bx.Text) end end) end
+                        bx.FocusLost:Connect(function(ent)
+                            st.Color = C.Stroke
+                            if not ec.Enter or ent then ec.CurrentValue = bx.Text; if ec.Callback then ec.Callback(bx.Text) end end
+                            if ec.RemoveTextAfterFocusLost then bx.Text = "" end
+                        end)
+                        local o = { Instance = r, Values = ec }
+                        function o:Set(n) if type(n) ~= "table" then return end if n.Name then ec.Name = n.Name; hl.Text = tostring(n.Name) end if n.CurrentValue ~= nil then ec.CurrentValue = tostring(n.CurrentValue); bx.Text = ec.CurrentValue end end
+                        return o
+                    end
+
+                    function G:CreateDivider()
+                        local r = row(9); r.Name = "Divider"
+                        new("Frame", { Name = "PART_Line", AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.fromScale(0, 0.5), Size = UDim2.new(1, 0, 0, 1), BackgroundColor3 = C.Stroke, BorderSizePixel = 0 }, r)
+                        return { Instance = r }
+                    end
+                    return G
+                end
+                return T
+            end
+            return TS
+        end
+
+        gui.Parent = parent
+        return Window
+    end
+
+    return Starlight
+end)()
 
 -- ========== RIVALS CONTROLLERS & HELPERS ==========
 local FighterController = nil
