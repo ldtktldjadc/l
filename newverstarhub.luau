@@ -1,15 +1,3529 @@
--- Starlight_Empty_Test.lua
--- Minimal official Starlight Interface Suite window only (no toggles, no sliders, no buttons)
+-- KeittyHub_Starlight.lua
+if not game:IsLoaded() then game.Loaded:Wait() end
 
-local Starlight = loadstring(game:HttpGet("https://raw.githubusercontent.com/Nebula-Softworks/Starlight-Interface-Suite/master/Source.lua"))()
+local _origPcall = pcall
+local function pcall(fn, ...)
+    local res = table.pack(_origPcall(fn, ...))
+    if not res[1] then
+        warn("[KeittyHub_Starlight]", res[2])
+    end
+    return table.unpack(res, 1, res.n)
+end
+
+local _fixId = function() end
+local require = require
+do
+    if not getgenv()._KETY_OrigRequire then
+        getgenv()._KETY_OrigRequire = require
+    end
+    local _origRequire = getgenv()._KETY_OrigRequire
+    if not getgenv()._KETY_ReqCache then
+        getgenv()._KETY_ReqCache = {}
+    end
+    local _reqCache = getgenv()._KETY_ReqCache
+    local _si = setthreadidentity or set_thread_identity or setidentity or (syn and syn.set_thread_identity)
+    _fixId = function()
+        if _si then pcall(_si, 8) end
+    end
+    _fixId()
+    require = function(mod, ...)
+        if mod ~= nil and _reqCache[mod] ~= nil then
+            return _reqCache[mod]
+        end
+        _fixId()
+        local res = table.pack(pcall(_origRequire, mod, ...))
+        _fixId()
+        if not res[1] then
+            error(res[2], 2)
+        end
+        if mod ~= nil and res[2] ~= nil then
+            _reqCache[mod] = res[2]
+        end
+        return table.unpack(res, 2, res.n)
+    end
+end
+
+if getgenv()._KeittyHubSL_Cleanup then
+    pcall(getgenv()._KeittyHubSL_Cleanup)
+end
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local CoreGui = game:GetService("CoreGui")
+local HttpService = game:GetService("HttpService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+if type(getconnections) == "function" then
+    pcall(function()
+        local ls = game:GetService("LogService")
+        for _, c in ipairs(getconnections(ls.MessageOut)) do
+            pcall(function() c:Disable() end)
+        end
+    end)
+    pcall(function()
+        local sc = game:GetService("ScriptContext")
+        for _, c in ipairs(getconnections(sc.Error)) do
+            pcall(function() c:Disable() end)
+        end
+    end)
+end
+
+local lp = Players.LocalPlayer or Players.PlayerAdded:Wait()
+do
+    local pg = lp:FindFirstChild("PlayerGui") or lp:WaitForChild("PlayerGui", 5)
+    if pg and pg:FindFirstChild("LoadingScreen") then
+        repeat task.wait(0.05) until not pg:FindFirstChild("LoadingScreen")
+    end
+end
+
+local Starlight
+if type(isfile) == "function" and type(readfile) == "function" and isfile("StarlightCustom.lua") then
+    Starlight = loadstring(readfile("StarlightCustom.lua"))()
+else
+    Starlight = loadstring(game:HttpGet("https://raw.githubusercontent.com/ldtktldjadc/UI-Lib-of-Keitty-Hub-src-/refs/heads/main/main-ui.luau"))()
+end
+
+-- ========== RIVALS CONTROLLERS & HELPERS ==========
+local FighterController = nil
+local CameraController = nil
+local SpectateController = nil
+
+pcall(function()
+    local ctrl = lp:WaitForChild("PlayerScripts", 5):WaitForChild("Controllers", 5)
+    local fc = ctrl:FindFirstChild("FighterController")
+    if fc then FighterController = require(fc) end
+    local cc = ctrl:FindFirstChild("CameraController")
+    if cc then CameraController = require(cc) end
+    local sc = ctrl:FindFirstChild("SpectateController")
+    if sc then SpectateController = require(sc) end
+end)
+_fixId()
+
+local AimLockSettings = {
+    Enabled = false,
+    TeamCheck = false,
+    VisibleCheck = false,
+    AliveCheck = true,
+    StickyAim = false,
+    Distance = 500,
+    TargetPart = "HitboxHead",
+    Prediction = false,
+    PredX = 10,
+    PredY = 10,
+    Smoothing = false,
+    SmoothX = 0,
+    SmoothY = 0,
+    Sensitivity = 1,
+    FovEnabled = false,
+    FovSize = 150,
+    FovShape = "Circle",
+    FovStyle = "Smooth",
+    FovGlow = false,
+    FovFilled = false,
+    FovFillTransparency = 0.85,
+    FovColor = Color3.fromRGB(190, 155, 255),
+    FovColor2 = Color3.fromRGB(125, 200, 230),
+    FovGradient = false,
+    FovThickness = 1.5,
+    FovTransparency = 0,
+}
+
+getgenv().SilentConfig = {
+    Enabled = false,
+    SilentFOV = 100,
+    SilentHitChance = 100,
+    SilentTargetPart = "HitboxHead",
+    WallCheck = false,
+    TeamCheck = false,
+}
+
+local _parts = {
+    "HitboxHead", "HitboxHeadSmall", "HitboxBody", "HitboxBodySmall",
+    "Head", "UpperTorso", "LowerTorso", "HumanoidRootPart",
+    "LeftUpperArm", "LeftLowerArm", "LeftHand",
+    "RightUpperArm", "RightLowerArm", "RightHand",
+    "LeftUpperLeg", "LeftLowerLeg", "LeftFoot",
+    "RightUpperLeg", "RightLowerLeg", "RightFoot",
+}
+
+local function isEnemy(plr, teamCheckEnabled)
+    if not teamCheckEnabled then return true end
+    if not plr or plr == lp then return false end
+    if SpectateController then
+        local duel = SpectateController.CurrentDuelSubject
+        if duel then
+            local byPlr = rawget(duel, "_duelers_by_player")
+            if byPlr then
+                local localDueler = byPlr[lp]
+                local targetDueler = byPlr[plr]
+                if localDueler and targetDueler then
+                    local lt = localDueler:Get("TeamID")
+                    if lt ~= nil then
+                        return targetDueler:Get("TeamID") ~= lt
+                    end
+                elseif localDueler then
+                    return false
+                end
+            end
+            local localDueler = duel:GetDueler(lp)
+            local localTeam = localDueler and localDueler:Get("TeamID") or nil
+            if localTeam and duel.Duelers then
+                for _, dueler in next, duel.Duelers do
+                    if dueler.Player == plr then
+                        return dueler:Get("TeamID") ~= localTeam
+                    end
+                end
+                return false
+            end
+        end
+    end
+    local myID, theirID = lp:GetAttribute("TeamID"), plr:GetAttribute("TeamID")
+    if myID == nil or theirID == nil then return false end
+    return myID ~= theirID
+end
+
+local _wallParams = RaycastParams.new()
+_wallParams.FilterType = Enum.RaycastFilterType.Exclude
+_wallParams.IgnoreWater = true
+local _wallIgnore = {}
+
+local function isBehindWall(targetPos, targetChar, wallCheckEnabled, ignoreTransparent)
+    if not wallCheckEnabled then return false end
+    local cam = workspace.CurrentCamera
+    if not cam or not targetPos then return false end
+    table.clear(_wallIgnore)
+    _wallIgnore[1] = cam
+    if lp.Character then _wallIgnore[#_wallIgnore + 1] = lp.Character end
+    if targetChar then _wallIgnore[#_wallIgnore + 1] = targetChar end
+    _wallParams.FilterDescendantsInstances = _wallIgnore
+    local origin = cam.CFrame.Position
+    local ok, result = pcall(workspace.Raycast, workspace, origin, targetPos - origin, _wallParams)
+    if not (ok and result and result.Instance) then return false end
+    if ignoreTransparent and result.Instance.Transparency >= 0.8 then return false end
+    return true
+end
+
+local function resolveTargetPart(char, mode)
+    if not char then return nil end
+    local fallback = char:FindFirstChild("HitboxHead") or char:FindFirstChild("Head") or char:FindFirstChild("HumanoidRootPart")
+    if mode == "Random" then
+        local valid = {}
+        for _, n in ipairs(_parts) do
+            local p = char:FindFirstChild(n)
+            if p and p:IsA("BasePart") then table.insert(valid, p) end
+        end
+        return valid[math.random(1, math.max(#valid, 1))] or fallback
+    elseif mode == "Closest" then
+        local cam = workspace.CurrentCamera
+        local mousePos = UserInputService:GetMouseLocation()
+        local best, bestDist = nil, math.huge
+        for _, n in ipairs(_parts) do
+            local p = char:FindFirstChild(n)
+            if p and p:IsA("BasePart") and cam then
+                local sp, on = cam:WorldToViewportPoint(p.Position)
+                if on and sp.Z > 0 then
+                    local d = (Vector2.new(sp.X, sp.Y) - mousePos).Magnitude
+                    if d < bestDist then bestDist, best = d, p end
+                end
+            end
+        end
+        return best or fallback
+    end
+    return char:FindFirstChild(mode) or fallback
+end
+
+-- ========== AIMLOCK LOGIC ==========
+local AL_LockedTarget = nil
+local AL_LockedFighter = nil
+
+local function getHealth(entity)
+    if type(entity.GetHealth) == "function" then
+        local ok, h = pcall(entity.GetHealth, entity)
+        return ok and tonumber(h) or 0
+    elseif entity.Health ~= nil then
+        return tonumber(entity.Health) or 0
+    elseif entity.Humanoid then
+        return entity.Humanoid.Health or 0
+    end
+    return 0
+end
+
+local function getTarget()
+    if not AimLockSettings.Enabled then return nil, nil end
+    local camera = workspace.CurrentCamera
+    if not camera then return nil, nil end
+    local screenCenter = camera.ViewportSize / 2
+
+    if AL_LockedTarget and not AimLockSettings.StickyAim then
+        AL_LockedTarget = nil
+        AL_LockedFighter = nil
+    end
+
+    if AL_LockedTarget then
+        local fighter = AL_LockedFighter
+        if not fighter and FighterController and type(FighterController.Objects) == "table" then
+            for _, f in pairs(FighterController.Objects) do
+                if f and f.Entity and f.Entity.Model and (f.Entity.Model:IsAncestorOf(AL_LockedTarget) or f.Entity.Model == AL_LockedTarget.Parent) then
+                    fighter = f; break
+                end
+            end
+        end
+        local isAlive = fighter and fighter.Entity and (getHealth(fighter.Entity) > 0)
+        if not AimLockSettings.AliveCheck then isAlive = true end
+        local ok = fighter and fighter.Player and fighter.Entity and isAlive
+        local wallFailed = false
+        if ok then
+            wallFailed = isBehindWall(AL_LockedTarget.Position, fighter.Entity.Model, AimLockSettings.VisibleCheck, true) and true or false
+        end
+        local outOfRange = false
+        if ok and lp.Character and lp.Character:FindFirstChild("HumanoidRootPart") and fighter.Entity.Model and fighter.Entity.Model:FindFirstChild("HumanoidRootPart") then
+            if (fighter.Entity.Model.HumanoidRootPart.Position - lp.Character.HumanoidRootPart.Position).Magnitude > AimLockSettings.Distance then
+                outOfRange = true
+            end
+        end
+        local sp, onScreen = camera:WorldToViewportPoint(AL_LockedTarget.Position)
+        local outOfFov = false
+        if AimLockSettings.FovEnabled then
+            local sDist = (AimLockSettings.FovShape == "Square")
+                and math.max(math.abs(sp.X - screenCenter.X), math.abs(sp.Y - screenCenter.Y))
+                or (Vector2.new(sp.X, sp.Y) - screenCenter).Magnitude
+            if sDist > AimLockSettings.FovSize then
+                outOfFov = true
+            end
+        end
+        if not ok or wallFailed or outOfRange or not onScreen or outOfFov then
+            AL_LockedTarget = nil
+            AL_LockedFighter = nil
+        end
+    end
+
+    if not AL_LockedTarget then
+        local best, bestFighter = nil, nil
+        local bestDist = AimLockSettings.FovEnabled and AimLockSettings.FovSize or math.huge
+        if not FighterController or type(FighterController.Objects) ~= "table" then return nil, nil end
+        for _, fighter in pairs(FighterController.Objects) do
+            local isAlive = fighter.Entity and (getHealth(fighter.Entity) > 0)
+            if not AimLockSettings.AliveCheck then isAlive = true end
+            if fighter ~= FighterController.LocalFighter and fighter.Entity and isAlive and isEnemy(fighter.Player, AimLockSettings.TeamCheck) then
+                local char = fighter.Entity.Model
+                local hrp = char and char:FindFirstChild("HumanoidRootPart")
+                if hrp and lp.Character and lp.Character:FindFirstChild("HumanoidRootPart") then
+                    local worldDist = (hrp.Position - lp.Character.HumanoidRootPart.Position).Magnitude
+                    if worldDist <= AimLockSettings.Distance then
+                        local part = resolveTargetPart(char, AimLockSettings.TargetPart)
+                        if part then
+                            local sp, onScreen = camera:WorldToViewportPoint(part.Position)
+                            if onScreen and not isBehindWall(part.Position, char, AimLockSettings.VisibleCheck, true) then
+                                local mouseDist = (AimLockSettings.FovShape == "Square")
+                                    and math.max(math.abs(sp.X - screenCenter.X), math.abs(sp.Y - screenCenter.Y))
+                                    or (Vector2.new(sp.X, sp.Y) - screenCenter).Magnitude
+                                if mouseDist <= bestDist then
+                                    bestDist = mouseDist
+                                    best = part
+                                    bestFighter = fighter
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        AL_LockedTarget = best
+        AL_LockedFighter = bestFighter
+    end
+
+    return AL_LockedTarget, AL_LockedFighter
+end
+
+pcall(function() RunService:UnbindFromRenderStep("AimLockLate") end)
+if CameraController and CameraController.Rotation then
+    RunService:BindToRenderStep("AimLockLate", Enum.RenderPriority.Last.Value, function()
+        if CameraController.IsFrozen or not AimLockSettings.Enabled then return end
+        local _now = os.clock()
+        if _now - (getgenv()._ALSL_alT or 0) >= 0.05 or not (getgenv()._ALSL_alTarget and getgenv()._ALSL_alTarget.Parent) then
+            getgenv()._ALSL_alT = _now
+            local t, f = getTarget()
+            getgenv()._ALSL_alTarget, getgenv()._ALSL_alFighter = t, f
+        end
+        local target, targetFighter = getgenv()._ALSL_alTarget, getgenv()._ALSL_alFighter
+        if not target then return end
+
+        local camera = workspace.CurrentCamera
+        if not camera then return end
+        local targetPos = target.Position
+        if AimLockSettings.Prediction then
+            local mdl = targetFighter and targetFighter.Entity and targetFighter.Entity.Model
+            local root = mdl and mdl:FindFirstChild("HumanoidRootPart") or target
+            local vel = root.AssemblyLinearVelocity
+            local dx = math.max(AimLockSettings.PredX, 1)
+            local dy = math.max(AimLockSettings.PredY, 1)
+            targetPos = targetPos + Vector3.new(vel.X / dx, vel.Y / dy, vel.Z / dx)
+        end
+
+        local camOrigin = camera.CFrame.Position
+        local offset = targetPos - camOrigin
+        if offset.Magnitude < 0.001 then return end
+        local dir = offset.Unit
+        local targetRot = Vector2.new(math.asin(math.clamp(dir.Y, -1, 1)), math.atan2(-dir.X, -dir.Z))
+        local current = CameraController.Rotation
+        local diffYaw = (targetRot.Y - current.Y + math.pi) % (2 * math.pi) - math.pi
+        local diffPitch = math.clamp(targetRot.X, -1.5690509975429023, 1.5690509975429023) - current.X
+
+        local stepYaw, stepPitch = diffYaw, diffPitch
+        if AimLockSettings.Smoothing then
+            local sens = math.clamp(AimLockSettings.Sensitivity, 0, 2)
+            stepYaw = diffYaw * math.clamp(sens / (1 + AimLockSettings.SmoothX), 0, 1)
+            stepPitch = diffPitch * math.clamp(sens / (1 + AimLockSettings.SmoothY), 0, 1)
+        end
+
+        local newRot = Vector2.new(math.clamp(current.X + stepPitch, -1.5690509975429023, 1.5690509975429023), current.Y + stepYaw)
+        local oldCF = CFrame.Angles(0, current.Y, 0) * CFrame.Angles(current.X, 0, 0)
+        local newCF = CFrame.Angles(0, newRot.Y, 0) * CFrame.Angles(newRot.X, 0, 0)
+        local delta = newCF * oldCF:Inverse()
+        camera.CFrame = CFrame.new(camOrigin) * (delta * camera.CFrame.Rotation)
+        CameraController.Rotation = newRot
+    end)
+end
+
+-- ========== SILENT AIM ==========
+if type(getgenv()._KETY_NCChains) == "table" then
+    table.clear(getgenv()._KETY_NCChains)
+    getgenv()._SilentNCHooked = false
+end
+if not getgenv()._KETY_NCChains and hookmetamethod and newcclosure then
+    local chains = {}
+    getgenv()._KETY_NCChains = chains
+    local realOld
+    local installed = false
+    local function callReal(self, ...) return realOld(self, ...) end
+    getgenv().KETY_HookNamecall = function(methods, make)
+        if not installed then
+            installed = true
+            realOld = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
+                local ch = chains[getnamecallmethod()]
+                if ch then return ch(self, ...) end
+                return realOld(self, ...)
+            end))
+        end
+        for i = 1, #methods do
+            local m = methods[i]
+            chains[m] = make(chains[m] or callReal)
+        end
+    end
+end
+
+local saConn = nil
+do
+    local isInsideRaycastHook = false
+    local function checkTeam(plr)
+        if not plr or plr == lp then return false end
+        local cfg = getgenv().SilentConfig
+        if not (cfg and cfg.TeamCheck) then return true end
+        return isEnemy(plr, true)
+    end
+    local function getClosestTarget(maxFOV, partMode)
+        local cfg = getgenv().SilentConfig
+        local closest, closestDist = nil, (maxFOV == 100 and 500 or (maxFOV or 300))
+        local mousePos = UserInputService:GetMouseLocation()
+        local curCam = workspace.CurrentCamera
+        if not curCam then return nil end
+        for _, p in ipairs(Players:GetPlayers()) do
+            if p ~= lp and checkTeam(p) then
+                local char = p.Character
+                local hum = char and char:FindFirstChildOfClass("Humanoid")
+                local root = char and char:FindFirstChild("HumanoidRootPart")
+                if char and hum and hum.Health > 0 and root then
+                    local hitPart = resolveTargetPart(char, partMode) or root
+                    if not (cfg and cfg.WallCheck and hitPart and isBehindWall(hitPart.Position, char, true, false)) then
+                        local scrPos, onScreen = curCam:WorldToViewportPoint(hitPart.Position)
+                        if onScreen and scrPos.Z > 0 then
+                            local fovDist = (Vector2.new(scrPos.X, scrPos.Y) - mousePos).Magnitude
+                            if fovDist <= closestDist then
+                                closest = hitPart
+                                closestDist = fovDist
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        return closest
+    end
+    local saCurrentTarget = nil
+    local lastSaTargetUpdate = 0
+    saConn = RunService.Heartbeat:Connect(function()
+        local cfg = getgenv().SilentConfig
+        if not cfg or not cfg.Enabled then saCurrentTarget = nil; return end
+        local now = tick()
+        if now - lastSaTargetUpdate < 0.05 then return end
+        lastSaTargetUpdate = now
+        local target = getClosestTarget(cfg.SilentFOV, cfg.SilentTargetPart)
+        if target then
+            local tModel = target:IsA("Model") and target or target:FindFirstAncestorOfClass("Model")
+            local tPlr = tModel and Players:GetPlayerFromCharacter(tModel)
+            if tPlr and not checkTeam(tPlr) then saCurrentTarget = nil; return end
+        end
+        saCurrentTarget = target
+    end)
+    getgenv()._ALSL_InstallSilent = function()
+        if getgenv().KETY_HookNamecall and checkcaller and not getgenv()._SilentNCHooked then
+            getgenv()._SilentNCHooked = true
+            getgenv().KETY_HookNamecall({"Raycast", "raycast"}, function(old)
+                return function(self, ...)
+                    local cfg = getgenv().SilentConfig
+                    if self ~= workspace or not cfg or not cfg.Enabled or not saCurrentTarget or isInsideRaycastHook or checkcaller() then
+                        return old(self, ...)
+                    end
+                    local origin, direction = ...
+                    if typeof(origin) ~= "Vector3" or typeof(direction) ~= "Vector3" then return old(self, ...) end
+                    if math.abs(direction.X) < 0.01 and math.abs(direction.Z) < 0.01 and direction.Y < -5 then return old(self, ...) end
+                    local mag = direction.Magnitude
+                    if mag < 15 or not saCurrentTarget.Parent then return old(self, ...) end
+                    if math.random(1, 100) <= (cfg.SilentHitChance or 100) then
+                        local delta = saCurrentTarget.Position - origin
+                        if delta.Magnitude > 0.001 then
+                            return old(self, origin, delta.Unit * mag, select(3, ...))
+                        end
+                    end
+                    return old(self, ...)
+                end
+            end)
+        end
+    end
+end
+
+-- ========== FOV OVERLAY ==========
+local fovGui = Instance.new("ScreenGui")
+fovGui.Name = "KeittyHub_FOV_Gui"
+fovGui.ResetOnSpawn = false
+fovGui.IgnoreGuiInset = true
+fovGui.DisplayOrder = 999999
+pcall(function() fovGui.Parent = (gethui and gethui()) or CoreGui end)
+if not fovGui.Parent then fovGui.Parent = lp:WaitForChild("PlayerGui") end
+
+local fovMainFrame = Instance.new("Frame")
+fovMainFrame.AnchorPoint = Vector2.new(0.5, 0.5)
+fovMainFrame.BorderSizePixel = 0
+fovMainFrame.Visible = false
+fovMainFrame.ZIndex = 5
+fovMainFrame.Parent = fovGui
+
+local fovCorner = Instance.new("UICorner")
+fovCorner.CornerRadius = UDim.new(1, 0)
+fovCorner.Parent = fovMainFrame
+
+local fovStroke = Instance.new("UIStroke")
+fovStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+fovStroke.Thickness = 1.5
+fovStroke.Color = Color3.fromRGB(255, 255, 255)
+fovStroke.Parent = fovMainFrame
+
+local fovStrokeGradient = Instance.new("UIGradient")
+fovStrokeGradient.Parent = fovStroke
+
+local fovFillGradient = Instance.new("UIGradient")
+fovFillGradient.Parent = fovMainFrame
+
+local glowLayers = {}
+for _, cfg in ipairs({
+    { Thickness = 3,  Transparency = 0.50 },
+    { Thickness = 7,  Transparency = 0.70 },
+    { Thickness = 13, Transparency = 0.85 },
+    { Thickness = 20, Transparency = 0.94 },
+}) do
+    local gf = Instance.new("Frame")
+    gf.AnchorPoint = Vector2.new(0.5, 0.5)
+    gf.BackgroundTransparency = 1
+    gf.BorderSizePixel = 0
+    gf.Visible = false
+    gf.ZIndex = 4
+    gf.Parent = fovGui
+    local gc = Instance.new("UICorner")
+    gc.CornerRadius = UDim.new(1, 0)
+    gc.Parent = gf
+    local gs = Instance.new("UIStroke")
+    gs.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+    gs.Thickness = cfg.Thickness
+    gs.Transparency = cfg.Transparency
+    gs.Color = Color3.fromRGB(255, 255, 255)
+    gs.Parent = gf
+    local gg = Instance.new("UIGradient")
+    gg.Parent = gs
+    table.insert(glowLayers, { Frame = gf, Corner = gc, Stroke = gs, Gradient = gg, BaseTrans = cfg.Transparency })
+end
+
+local _fovWasVisible = false
+local _lastFovGrad, _lastFovC1, _lastFovC2, _cachedFovSeq = nil, nil, nil, nil
+local fovConn = RunService.RenderStepped:Connect(function()
+    if not (AimLockSettings.Enabled and AimLockSettings.FovEnabled) then
+        if _fovWasVisible then
+            _fovWasVisible = false
+            fovMainFrame.Visible = false
+            for _, g in ipairs(glowLayers) do g.Frame.Visible = false end
+        end
+        return
+    end
+    local camera = workspace.CurrentCamera
+    if not camera then return end
+    _fovWasVisible = true
+    local center = camera.ViewportSize / 2
+    local baseSize = AimLockSettings.FovSize or 150
+    local currentRadius = baseSize
+    local style = AimLockSettings.FovStyle or "Smooth"
+    local shape = AimLockSettings.FovShape or "Circle"
+    local gradRot, shapeRot = 0, 0
+    local col1, col2 = AimLockSettings.FovColor, AimLockSettings.FovColor2
+    if style == "Smooth" then
+        currentRadius = baseSize + math.sin(tick() * 2.5) * (baseSize * 0.025)
+        gradRot = (tick() * 50) % 360
+    elseif style == "Pulse" then
+        currentRadius = baseSize + math.sin(tick() * 6) * (baseSize * 0.08)
+        gradRot = (tick() * 100) % 360
+    elseif style == "Rotate" then
+        gradRot = (tick() * 150) % 360
+        shapeRot = math.rad((tick() * 60) % 360)
+    elseif style == "Rainbow" then
+        col1 = Color3.fromHSV((tick() * 0.2) % 1, 0.85, 1)
+        col2 = Color3.fromHSV(((tick() * 0.2) + 0.33) % 1, 0.85, 1)
+        gradRot = (tick() * 60) % 360
+    end
+    local isGradient = AimLockSettings.FovGradient or (style == "Rainbow")
+    if isGradient ~= _lastFovGrad or col1 ~= _lastFovC1 or col2 ~= _lastFovC2 then
+        _lastFovGrad, _lastFovC1, _lastFovC2 = isGradient, col1, col2
+        _cachedFovSeq = isGradient and ColorSequence.new({
+            ColorSequenceKeypoint.new(0, col1),
+            ColorSequenceKeypoint.new(1, col2)
+        }) or ColorSequence.new(col1)
+    end
+    local colorSeq = _cachedFovSeq
+    local thickness = AimLockSettings.FovThickness or 1.5
+    local trans = AimLockSettings.FovTransparency or 0
+    local isCircle = (shape == "Circle")
+    local cornerRad = isCircle and UDim.new(1, 0) or UDim.new(0, 0)
+    local frameRot = isCircle and 0 or math.deg(shapeRot)
+
+    fovMainFrame.Visible = true
+    fovMainFrame.Size = UDim2.new(0, currentRadius * 2, 0, currentRadius * 2)
+    fovMainFrame.Position = UDim2.new(0, center.X, 0, center.Y)
+    fovMainFrame.Rotation = frameRot
+    fovCorner.CornerRadius = cornerRad
+    fovStroke.Thickness = thickness
+    fovStroke.Transparency = trans
+    if isGradient then
+        fovStroke.Color = Color3.fromRGB(255, 255, 255)
+        fovStrokeGradient.Enabled = true
+        fovStrokeGradient.Color = colorSeq
+        fovStrokeGradient.Rotation = gradRot
+    else
+        fovStroke.Color = col1
+        fovStrokeGradient.Enabled = false
+    end
+    if AimLockSettings.FovFilled then
+        fovMainFrame.BackgroundTransparency = math.clamp(AimLockSettings.FovFillTransparency or 0.85, 0, 1)
+        if isGradient then
+            fovMainFrame.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+            fovFillGradient.Enabled = true
+            fovFillGradient.Color = colorSeq
+            fovFillGradient.Rotation = gradRot
+        else
+            fovMainFrame.BackgroundColor3 = col1
+            fovFillGradient.Enabled = false
+        end
+    else
+        fovMainFrame.BackgroundTransparency = 1
+        fovFillGradient.Enabled = false
+    end
+    for _, g in ipairs(glowLayers) do
+        if AimLockSettings.FovGlow then
+            g.Frame.Visible = true
+            g.Frame.Size = UDim2.new(0, currentRadius * 2, 0, currentRadius * 2)
+            g.Frame.Position = UDim2.new(0, center.X, 0, center.Y)
+            g.Frame.Rotation = frameRot
+            g.Corner.CornerRadius = cornerRad
+            g.Stroke.Transparency = math.clamp(g.BaseTrans + trans * 0.3, 0, 1)
+            if isGradient then
+                g.Stroke.Color = Color3.fromRGB(255, 255, 255)
+                g.Gradient.Enabled = true
+                g.Gradient.Color = colorSeq
+                g.Gradient.Rotation = gradRot
+            else
+                g.Stroke.Color = col1
+                g.Gradient.Enabled = false
+            end
+        else
+            g.Frame.Visible = false
+        end
+    end
+end)
 
 local Window = Starlight:CreateWindow({
-    Name = "Starlight Empty",
-    Subtitle = "Test",
-    LoadingEnabled = false,
-    BuildWarnings = false,
-    InterfaceAdvertisingPrompts = false,
+    Name = "KeittyHub",
+    Subtitle = "Starlight",
 })
 
-local TabSection = Window:CreateTabSection("TEST", true)
-TabSection:CreateTab({ Name = "Main", Columns = 1 }, "MainTab")
+Window:CreateHomeTab({
+    Name = "Home",
+    GameName = "KeittyHub",
+    DiscordText = "Tap to join the Discord Server",
+    DiscordInvite = "https://discord.gg/keittyhub",
+})
+
+-- ==================== COMBAT ====================
+local CombatSec = Window:CreateTabSection("Combat", true)
+
+-- 1. AimLock
+local AimTab = CombatSec:CreateTab({ Name = "AimLock", Columns = 2 }, "AimLockTab")
+local AimBox = AimTab:CreateGroupbox({ Name = "AimLock", Column = 1 }, "AL_Main")
+local abToggle = AimBox:CreateToggle({ Name = "Enabled", CurrentValue = false, Style = 2, Callback = function(v)
+    AimLockSettings.Enabled = v
+    if not v then AL_LockedTarget = nil; AL_LockedFighter = nil end
+end }, "AL_Enabled")
+AimBox:CreateKeybind({
+    Name = "AimLock",
+    CurrentKeybind = "MB2",
+    Mode = "Hold",
+    LinkedToggle = abToggle,
+    Callback = function() end,
+}, "AL_Key")
+AimBox:CreateDivider()
+AimBox:CreateToggle({ Name = "TeamCheck", CurrentValue = false, Style = 2, Callback = function(v) AimLockSettings.TeamCheck = v end }, "AL_Team")
+AimBox:CreateToggle({ Name = "VisibleCheck", CurrentValue = false, Style = 2, Callback = function(v) AimLockSettings.VisibleCheck = v end }, "AL_Vis")
+AimBox:CreateToggle({ Name = "AliveCheck", CurrentValue = true, Style = 2, Callback = function(v) AimLockSettings.AliveCheck = v end }, "AL_Alive")
+AimBox:CreateToggle({ Name = "StickyAim", CurrentValue = false, Style = 2, Callback = function(v) AimLockSettings.StickyAim = v end }, "AL_Sticky")
+AimBox:CreateSlider({ Name = "Distance", Range = { 1, 5000 }, Increment = 1, CurrentValue = 500, Callback = function(v) AimLockSettings.Distance = v end }, "AL_Dist")
+local abPartLbl = AimBox:CreateLabel({ Name = "Target Part" }, "AL_PartLbl")
+abPartLbl:AddDropdown({ Options = { "HitboxHead", "HitboxBody", "Closest" }, CurrentOption = { "HitboxHead" }, Callback = function(opt)
+    AimLockSettings.TargetPart = (type(opt) == "table" and opt[1]) or opt or "HitboxHead"
+end })
+AimBox:CreateDivider()
+AimBox:CreateToggle({ Name = "Prediction", CurrentValue = false, Style = 2, Callback = function(v) AimLockSettings.Prediction = v end }, "AL_Pred")
+AimBox:CreateSlider({ Name = "Pred X (Division)", Range = { 1, 50 }, Increment = 0.1, CurrentValue = 10, Callback = function(v) AimLockSettings.PredX = v end }, "AL_PredX")
+AimBox:CreateSlider({ Name = "Pred Y (Division)", Range = { 1, 50 }, Increment = 0.1, CurrentValue = 10, Callback = function(v) AimLockSettings.PredY = v end }, "AL_PredY")
+AimBox:CreateDivider()
+AimBox:CreateToggle({ Name = "Smoothing", CurrentValue = false, Style = 2, Callback = function(v) AimLockSettings.Smoothing = v end }, "AL_Smooth")
+AimBox:CreateSlider({ Name = "Smoothness X", Range = { 0, 50 }, Increment = 0.1, CurrentValue = 0, Callback = function(v) AimLockSettings.SmoothX = v end }, "AL_SmoothX")
+AimBox:CreateSlider({ Name = "Smoothness Y", Range = { 0, 50 }, Increment = 0.1, CurrentValue = 0, Callback = function(v) AimLockSettings.SmoothY = v end }, "AL_SmoothY")
+AimBox:CreateSlider({ Name = "Sensitivity", Range = { 0, 2 }, Increment = 0.01, CurrentValue = 1, Callback = function(v) AimLockSettings.Sensitivity = v end }, "AL_Sens")
+
+local FovBox = AimTab:CreateGroupbox({ Name = "FOV", Column = 2 }, "AB_Fov")
+FovBox:CreateToggle({ Name = "FOV Enabled", CurrentValue = false, Style = 2, Callback = function(v) AimLockSettings.FovEnabled = v end }, "AL_FovOn")
+FovBox:CreateColorPicker({ Name = "FOV Color 1", CurrentValue = Color3.fromRGB(190, 155, 255), Callback = function(c) AimLockSettings.FovColor = c end }, "AL_FovCol1")
+FovBox:CreateColorPicker({ Name = "FOV Color 2", CurrentValue = Color3.fromRGB(125, 200, 230), Callback = function(c) AimLockSettings.FovColor2 = c end }, "AL_FovCol2")
+FovBox:CreateSlider({ Name = "Size", Range = { 20, 1000 }, Increment = 1, CurrentValue = 150, Callback = function(v) AimLockSettings.FovSize = v end }, "AL_FovSize")
+local fovShapeLbl = FovBox:CreateLabel({ Name = "Shape" }, "AL_ShapeLbl")
+fovShapeLbl:AddDropdown({ Options = { "Circle", "Square" }, CurrentOption = { "Circle" }, Callback = function(opt)
+    AimLockSettings.FovShape = (type(opt) == "table" and opt[1]) or opt or "Circle"
+end })
+local fovStyleLbl = FovBox:CreateLabel({ Name = "Style" }, "AL_StyleLbl")
+fovStyleLbl:AddDropdown({ Options = { "Smooth", "Static", "Pulse", "Rainbow", "Rotate" }, CurrentOption = { "Smooth" }, Callback = function(opt)
+    AimLockSettings.FovStyle = (type(opt) == "table" and opt[1]) or opt or "Smooth"
+end })
+FovBox:CreateToggle({ Name = "Filled", CurrentValue = false, Style = 2, Callback = function(v) AimLockSettings.FovFilled = v end }, "AL_FovFill")
+FovBox:CreateToggle({ Name = "Glow", CurrentValue = false, Style = 2, Callback = function(v) AimLockSettings.FovGlow = v end }, "AL_FovGlow")
+FovBox:CreateToggle({ Name = "Gradient", CurrentValue = false, Style = 2, Callback = function(v) AimLockSettings.FovGradient = v end }, "AL_FovGrad")
+FovBox:CreateSlider({ Name = "Thickness", Range = { 1, 10 }, Increment = 0.1, CurrentValue = 1.5, Callback = function(v) AimLockSettings.FovThickness = v end }, "AL_FovThick")
+FovBox:CreateSlider({ Name = "Transparency", Range = { 0, 1 }, Increment = 0.01, CurrentValue = 0, Callback = function(v) AimLockSettings.FovTransparency = v end }, "AL_FovTrans")
+
+-- 2. Silent Aim
+local SilentTab = CombatSec:CreateTab({ Name = "Silent Aim", Columns = 1 }, "SilentTab")
+local SilentBox = SilentTab:CreateGroupbox({ Name = "Silent Aim", Column = 1 }, "SA_Main")
+local saToggle = SilentBox:CreateToggle({ Name = "Enabled", CurrentValue = false, Style = 2, Callback = function(v)
+    getgenv().SilentConfig.Enabled = v
+    if v and getgenv()._ALSL_InstallSilent then pcall(getgenv()._ALSL_InstallSilent) end
+end }, "SA_Enabled")
+SilentBox:CreateKeybind({
+    Name = "Silent Aim",
+    CurrentKeybind = "None",
+    Mode = "Toggle",
+    LinkedToggle = saToggle,
+    Callback = function() end,
+}, "SA_Key")
+SilentBox:CreateDivider()
+local saPartLbl = SilentBox:CreateLabel({ Name = "Target Part" }, "SA_PartLbl")
+saPartLbl:AddDropdown({ Options = { "HitboxHead", "HitboxBody", "Closest" }, CurrentOption = { "HitboxHead" }, Callback = function(opt)
+    getgenv().SilentConfig.SilentTargetPart = (type(opt) == "table" and opt[1]) or opt or "HitboxHead"
+end })
+SilentBox:CreateSlider({ Name = "Hit Chance (%)", Range = { 1, 100 }, Increment = 1, CurrentValue = 100, Suffix = "%", Callback = function(v)
+    getgenv().SilentConfig.SilentHitChance = v
+end }, "SA_Chance")
+SilentBox:CreateSlider({ Name = "FOV", Range = { 10, 1000 }, Increment = 1, CurrentValue = 100, Callback = function(v)
+    getgenv().SilentConfig.SilentFOV = v
+end }, "SA_FOV")
+SilentBox:CreateToggle({ Name = "Wall Check", CurrentValue = false, Style = 2, Callback = function(v)
+    getgenv().SilentConfig.WallCheck = v
+end }, "SA_Wall")
+SilentBox:CreateToggle({ Name = "Team Check", CurrentValue = false, Style = 2, Callback = function(v)
+    getgenv().SilentConfig.TeamCheck = v
+end }, "SA_Team")
+
+-- 3. GunMods
+local DeflectingPlayers = {}
+getgenv().DeflectingStartTimes = getgenv().DeflectingStartTimes or {}
+getgenv().RageSettings = {
+    Enabled = false,
+    NoRecoil = false,
+    NoSpread = false,
+    RapidFire = false,
+    AntiKatana = false,
+    AntiKatanaDelay = 0.0,
+    InstantScope = false,
+    EquipFaster = false,
+}
+
+local _gmRestoreWeaponStats = nil
+local _UpdateWeaponMods
+do
+    local originalEquipCooldowns = {}
+    local _lastEquipFasterApplied = nil
+    _UpdateWeaponMods = function()
+        local isEnabled = not not (getgenv().RageSettings and getgenv().RageSettings.Enabled and getgenv().RageSettings.EquipFaster)
+        if isEnabled == _lastEquipFasterApplied then return end
+        _lastEquipFasterApplied = isEnabled
+        local itemModule = ReplicatedStorage:FindFirstChild("Modules") and ReplicatedStorage.Modules:FindFirstChild("ItemLibrary")
+        if not itemModule then return end
+        local itemLib = require(itemModule)
+        if not (itemLib and itemLib.Items) then return end
+        for name, item in pairs(itemLib.Items) do
+            if type(item) == "table" and item.EquipCooldown ~= nil then
+                if not originalEquipCooldowns[name] then
+                    originalEquipCooldowns[name] = item.EquipCooldown
+                end
+                item.EquipCooldown = isEnabled and 0.01 or originalEquipCooldowns[name]
+            end
+        end
+    end
+    _gmRestoreWeaponStats = function()
+        local itemModule = ReplicatedStorage:FindFirstChild("Modules") and ReplicatedStorage.Modules:FindFirstChild("ItemLibrary")
+        if not itemModule then return end
+        local itemLib = require(itemModule)
+        if not (itemLib and itemLib.Items) then return end
+        for name, orig in pairs(originalEquipCooldowns) do
+            local item = itemLib.Items[name]
+            if type(item) == "table" then item.EquipCooldown = orig end
+        end
+    end
+
+    task.spawn(function()
+        local OriginalStats = {}
+        local PlayerScripts = lp and lp:WaitForChild("PlayerScripts", 10)
+        if not PlayerScripts then return end
+        local okCI, clientItemModule = pcall(function()
+            local mods = PlayerScripts:WaitForChild("Modules", 5)
+            local crc = mods and mods:WaitForChild("ClientReplicatedClasses", 5)
+            local cf = crc and crc:WaitForChild("ClientFighter", 5)
+            local ci = cf and cf:WaitForChild("ClientItem", 5)
+            return ci and require(ci)
+        end)
+        if not okCI or type(clientItemModule) ~= "table" then return end
+
+        local originalEquip = clientItemModule.Equip
+        if type(originalEquip) == "function" and not clientItemModule._isEquipHooked then
+            clientItemModule._isEquipHooked = true
+            clientItemModule.Equip = function(self, ...)
+                if not self._isNoSpreadHooked then
+                    self._isNoSpreadHooked = true
+                    local originalIsFullyAiming = self.IsFullyAiming
+                    if type(originalIsFullyAiming) == "function" then
+                        self.IsFullyAiming = function(weaponSelf, ...)
+                            if getgenv().RageSettings.Enabled and getgenv().RageSettings.NoSpread then return true end
+                            return originalIsFullyAiming(weaponSelf, ...)
+                        end
+                    else
+                        self.IsFullyAiming = function() return getgenv().RageSettings.Enabled and getgenv().RageSettings.NoSpread end
+                    end
+                end
+                local origSS = self.StartShooting
+                if type(origSS) == "function" and not self._isAntiKatanaSSHooked then
+                    self._isAntiKatanaSSHooked = true
+                    self.StartShooting = function(gunSelf, ...)
+                        if getgenv().RageSettings.Enabled and getgenv().RageSettings.AntiKatana then
+                            local now = tick()
+                            local cam = workspace.CurrentCamera
+                            local delay = getgenv().RageSettings.AntiKatanaDelay or 0
+                            for p, endTime in pairs(DeflectingPlayers) do
+                                local startTime = (getgenv().DeflectingStartTimes and getgenv().DeflectingStartTimes[p]) or (endTime - 1)
+                                if now < endTime and now >= (startTime + delay) and p ~= lp and p.Character and p.Character:FindFirstChild("HumanoidRootPart") then
+                                    local _, onScreen = cam:WorldToScreenPoint(p.Character.HumanoidRootPart.Position)
+                                    if onScreen then return false end
+                                end
+                            end
+                        end
+                        return origSS(gunSelf, ...)
+                    end
+                end
+                if self.Shot and not self._isAntiKatanaShotHooked then
+                    self._isAntiKatanaShotHooked = true
+                    local origShotFire = self.Shot.Fire
+                    self.Shot.Fire = function(sig, ...)
+                        if getgenv().RageSettings.Enabled and getgenv().RageSettings.AntiKatana then
+                            local now = tick()
+                            local cam = workspace.CurrentCamera
+                            local delay = getgenv().RageSettings.AntiKatanaDelay or 0
+                            for p, endTime in pairs(DeflectingPlayers) do
+                                local startTime = (getgenv().DeflectingStartTimes and getgenv().DeflectingStartTimes[p]) or (endTime - 1)
+                                if now < endTime and now >= (startTime + delay) and p ~= lp and p.Character and p.Character:FindFirstChild("HumanoidRootPart") then
+                                    local _, onScreen = cam:WorldToViewportPoint(p.Character.HumanoidRootPart.Position)
+                                    if onScreen then return end
+                                end
+                            end
+                        end
+                        return origShotFire(sig, ...)
+                    end
+                end
+                return originalEquip(self, ...)
+            end
+        end
+
+        if type(clientItemModule.Input) == "function" then
+            if not clientItemModule._origInput then
+                clientItemModule._origInput = clientItemModule.Input
+            end
+            local inputFunc = clientItemModule._origInput
+            clientItemModule._isInputHooked = true
+            clientItemModule.Input = function(self, ...)
+                local rs = getgenv().RageSettings
+                if not (rs and rs.Enabled) then return inputFunc(self, ...) end
+                if type(self) == "table" then
+                    local info = rawget(self, "Info") or self.Info
+                    if info then
+                        local gunName = rawget(self, "Name") or self.Name or tostring(self)
+                        local orig = OriginalStats[gunName]
+                        if not orig then
+                            orig = {
+                                ShootRecoil = info.ShootRecoil,
+                                ShootSpread = info.ShootSpread,
+                                ShootCooldown = info.ShootCooldown,
+                                QuickShotCooldown = info.QuickShotCooldown,
+                                ShootBurstCooldown = info.ShootBurstCooldown,
+                                AttackCooldown = info.AttackCooldown,
+                                SwingCooldown = info.SwingCooldown,
+                                MeleeCooldown = info.MeleeCooldown,
+                                Cooldown = info.Cooldown,
+                                RecoveryTime = info.RecoveryTime,
+                                ResetTime = info.ResetTime,
+                            }
+                            OriginalStats[gunName] = orig
+                        end
+                        if not rawget(self, "_isStatsHooked") then
+                            rawset(self, "_isStatsHooked", true)
+                            if setreadonly then pcall(setreadonly, info, false) end
+                        end
+                        local rec = rs.NoRecoil and 0 or orig.ShootRecoil
+                        if orig.ShootRecoil ~= nil and info.ShootRecoil ~= rec then info.ShootRecoil = rec end
+                        local spr = rs.NoSpread and 0 or orig.ShootSpread
+                        if orig.ShootSpread ~= nil and info.ShootSpread ~= spr then info.ShootSpread = spr end
+                        local rapid = rs.RapidFire and 0.001 or nil
+                        local v
+                        v = rapid or orig.ShootCooldown; if orig.ShootCooldown ~= nil and info.ShootCooldown ~= v then info.ShootCooldown = v end
+                        v = rapid or orig.QuickShotCooldown; if orig.QuickShotCooldown ~= nil and info.QuickShotCooldown ~= v then info.QuickShotCooldown = v end
+                        v = rapid or orig.ShootBurstCooldown; if orig.ShootBurstCooldown ~= nil and info.ShootBurstCooldown ~= v then info.ShootBurstCooldown = v end
+                        v = rapid or orig.AttackCooldown; if orig.AttackCooldown ~= nil and info.AttackCooldown ~= v then info.AttackCooldown = v end
+                        v = rapid or orig.SwingCooldown; if orig.SwingCooldown ~= nil and info.SwingCooldown ~= v then info.SwingCooldown = v end
+                        v = rapid or orig.MeleeCooldown; if orig.MeleeCooldown ~= nil and info.MeleeCooldown ~= v then info.MeleeCooldown = v end
+                        v = rapid or orig.Cooldown; if orig.Cooldown ~= nil and info.Cooldown ~= v then info.Cooldown = v end
+                        v = rapid or orig.RecoveryTime; if orig.RecoveryTime ~= nil and info.RecoveryTime ~= v then info.RecoveryTime = v end
+                        v = rapid or orig.ResetTime; if orig.ResetTime ~= nil and info.ResetTime ~= v then info.ResetTime = v end
+                    end
+                end
+                return inputFunc(self, ...)
+            end
+        end
+    end)
+
+    RunService.RenderStepped:Connect(function()
+        if getgenv().RageSettings and getgenv().RageSettings.Enabled and getgenv().RageSettings.InstantScope then
+            if not CameraController then
+                local ps = lp:FindFirstChild("PlayerScripts")
+                local ctrl = ps and ps:FindFirstChild("Controllers")
+                local cc = ctrl and ctrl:FindFirstChild("CameraController")
+                if cc then CameraController = require(cc) end
+            end
+            if CameraController and type(CameraController) == "table" then
+                local wSpring = CameraController._fov_weapons_spring
+                local gSpring = CameraController._fov_gameplay_spring
+                if wSpring and gSpring then
+                    wSpring.Speed = 9999; wSpring.Value = wSpring.Target
+                    gSpring.Speed = 9999; gSpring.Value = gSpring.Target
+                end
+            end
+        end
+    end)
+end
+
+local GunTab = CombatSec:CreateTab({ Name = "GunMods", Columns = 1 }, "GunModsTab")
+local GunBox = GunTab:CreateGroupbox({ Name = "Gun Mods", Column = 1 }, "GM_Main")
+GunBox:CreateToggle({ Name = "Enabled", CurrentValue = false, Style = 2, Callback = function(v)
+    getgenv().RageSettings.Enabled = v
+    if _UpdateWeaponMods then _UpdateWeaponMods() end
+end }, "GM_Enabled")
+GunBox:CreateDivider()
+GunBox:CreateToggle({ Name = "No Spread", CurrentValue = false, Style = 2, Callback = function(v) getgenv().RageSettings.NoSpread = v end }, "GunMods_NoSpread")
+GunBox:CreateToggle({ Name = "No Recoil", CurrentValue = false, Style = 2, Callback = function(v) getgenv().RageSettings.NoRecoil = v end }, "GunMods_NoRecoil")
+GunBox:CreateToggle({ Name = "Rapid Fire", CurrentValue = false, Style = 2, Callback = function(v) getgenv().RageSettings.RapidFire = v end }, "GunMods_RapidFire")
+GunBox:CreateToggle({ Name = "Equip Faster", CurrentValue = false, Style = 2, Callback = function(v)
+    getgenv().RageSettings.EquipFaster = v
+    if _UpdateWeaponMods then _UpdateWeaponMods() end
+end }, "GunMods_EquipFaster")
+GunBox:CreateToggle({ Name = "Anti Katana", CurrentValue = false, Style = 2, Callback = function(v)
+    getgenv().RageSettings.AntiKatana = v
+    if v and getgenv()._ALSL_EnsureParticleHook then getgenv()._ALSL_EnsureParticleHook() end
+end }, "GunMods_AntiKatana")
+GunBox:CreateSlider({ Name = "Anti Katana Delay (sec)", Range = { 0, 1 }, Increment = 0.01, CurrentValue = 0, Callback = function(v) getgenv().RageSettings.AntiKatanaDelay = v end }, "GunMods_AntiKatanaDelay")
+GunBox:CreateToggle({ Name = "Instant Scope", CurrentValue = false, Style = 2, Callback = function(v) getgenv().RageSettings.InstantScope = v end }, "GunMods_InstantScope")
+
+-- 4. Fly & 5. Noclip
+local _movCleanup
+do
+    local flyEnabled, flySpeed = false, 70
+    local bodyVelocity, bodyGyro, flyThread, flyAnchorConn = nil, nil, nil, nil
+    local noclipEnabled, noclipConnection = false, nil
+    local origCanCollide = {}
+
+    local function cleanupFly()
+        if flyAnchorConn then flyAnchorConn:Disconnect(); flyAnchorConn = nil end
+        if flyThread then pcall(task.cancel, flyThread); flyThread = nil end
+        if bodyVelocity then bodyVelocity:Destroy(); bodyVelocity = nil end
+        if bodyGyro then bodyGyro:Destroy(); bodyGyro = nil end
+    end
+    local function startFly()
+        local char = lp.Character
+        if not char then return end
+        local root = char:FindFirstChild("HumanoidRootPart")
+        local hum = char:FindFirstChildOfClass("Humanoid")
+        if not root or not hum then return end
+        cleanupFly()
+        bodyVelocity = Instance.new("BodyVelocity", root)
+        bodyVelocity.MaxForce = Vector3.new(math.huge, math.huge, math.huge)
+        bodyVelocity.P = 1e9
+        bodyVelocity.Velocity = Vector3.new(0, 0, 0)
+        if root.Anchored then root.Anchored = false end
+        flyAnchorConn = root:GetPropertyChangedSignal("Anchored"):Connect(function()
+            if flyEnabled and root and root.Parent and root.Anchored then root.Anchored = false end
+        end)
+        bodyGyro = Instance.new("BodyGyro", root)
+        bodyGyro.MaxTorque = Vector3.new(1e6, 1e6, 1e6)
+        bodyGyro.P = 10000
+        hum:ChangeState(Enum.HumanoidStateType.Swimming)
+        flyEnabled = true
+        flyThread = task.spawn(function()
+            while flyEnabled and char and char.Parent and root and root.Parent do
+                if root.Anchored then root.Anchored = false end
+                local humCurrent = char:FindFirstChildOfClass("Humanoid")
+                if humCurrent then
+                    local moveDir = humCurrent.MoveDirection
+                    local upVec = (UserInputService:IsKeyDown(Enum.KeyCode.Space) and not UserInputService:GetFocusedTextBox()) and Vector3.new(0, 1, 0) or Vector3.zero
+                    local velDir = moveDir + upVec
+                    local targetVel = (velDir.Magnitude > 0) and (velDir.Unit * flySpeed) or Vector3.zero
+                    if bodyVelocity then bodyVelocity.Velocity = targetVel end
+                    root.AssemblyLinearVelocity = targetVel
+                    if bodyGyro and workspace.CurrentCamera then bodyGyro.CFrame = workspace.CurrentCamera.CFrame end
+                    if humCurrent:GetState() ~= Enum.HumanoidStateType.Swimming then humCurrent:ChangeState(Enum.HumanoidStateType.Swimming) end
+                end
+                task.wait()
+            end
+            cleanupFly()
+        end)
+    end
+    local function stopFly()
+        flyEnabled = false
+        cleanupFly()
+        local char = lp.Character
+        if char then
+            local hum = char:FindFirstChildOfClass("Humanoid")
+            if hum and hum:GetState() == Enum.HumanoidStateType.Swimming then hum:ChangeState(Enum.HumanoidStateType.GettingUp) end
+        end
+    end
+    local function startNoclip()
+        if noclipConnection then noclipConnection:Disconnect() end
+        noclipEnabled = true
+        table.clear(origCanCollide)
+        local noclipParts, noclipLast, noclipChar = {}, 0, nil
+        noclipConnection = RunService.Stepped:Connect(function()
+            local ch = lp.Character
+            if noclipEnabled and ch then
+                local now = tick()
+                if ch ~= noclipChar or now - noclipLast > 0.5 then
+                    noclipChar, noclipLast = ch, now
+                    noclipParts = {}
+                    for _, part in ipairs(ch:GetDescendants()) do
+                        if part:IsA("BasePart") then
+                            if origCanCollide[part] == nil then origCanCollide[part] = part.CanCollide end
+                            noclipParts[#noclipParts + 1] = part
+                        end
+                    end
+                end
+                for i = 1, #noclipParts do
+                    local p = noclipParts[i]
+                    if p.CanCollide then p.CanCollide = false end
+                end
+            end
+        end)
+    end
+    local function stopNoclip()
+        if not noclipEnabled and not noclipConnection then return end
+        noclipEnabled = false
+        if noclipConnection then noclipConnection:Disconnect(); noclipConnection = nil end
+        for part, wasCollidable in pairs(origCanCollide) do
+            if part and part.Parent then part.CanCollide = wasCollidable end
+        end
+        table.clear(origCanCollide)
+    end
+    _movCleanup = function() stopFly(); stopNoclip() end
+
+    lp.CharacterAdded:Connect(function()
+        if flyEnabled then task.wait(0.5); if flyEnabled then startFly() end end
+        if noclipEnabled then task.wait(0.5); if noclipEnabled then startNoclip() end end
+    end)
+
+    local FlyTab = CombatSec:CreateTab({ Name = "Fly", Columns = 1 }, "FlyTab")
+    local FlyBox = FlyTab:CreateGroupbox({ Name = "Fly", Column = 1 }, "MOV_Fly")
+    local flyToggle = FlyBox:CreateToggle({ Name = "Enabled", CurrentValue = false, Style = 2, Callback = function(v)
+        if v then startFly() else stopFly() end
+    end }, "FLY_Enabled")
+    FlyBox:CreateKeybind({ Name = "Fly", CurrentKeybind = "None", Mode = "Toggle", LinkedToggle = flyToggle, Callback = function() end }, "FLY_Key")
+    FlyBox:CreateDivider()
+    FlyBox:CreateSlider({ Name = "Fly Speed", Range = { 1, 50000 }, Increment = 1, CurrentValue = 70, Callback = function(value)
+        flySpeed = value
+        if flyEnabled and bodyVelocity then
+            local char = lp.Character
+            local hum = char and char:FindFirstChildOfClass("Humanoid")
+            if hum and hum.MoveDirection.Magnitude > 0 then bodyVelocity.Velocity = hum.MoveDirection * value end
+        end
+    end }, "FlySpeedSlider")
+
+    local NoclipTab = CombatSec:CreateTab({ Name = "Noclip", Columns = 1 }, "NoclipTab")
+    local NoclipBox = NoclipTab:CreateGroupbox({ Name = "Noclip", Column = 1 }, "MOV_Noclip")
+    local ncToggle = NoclipBox:CreateToggle({ Name = "Enabled", CurrentValue = false, Style = 2, Callback = function(v)
+        if v then startNoclip() else stopNoclip() end
+    end }, "NC_Enabled")
+    NoclipBox:CreateKeybind({ Name = "Noclip", CurrentKeybind = "None", Mode = "Toggle", LinkedToggle = ncToggle, Callback = function() end }, "NC_Key")
+end
+
+-- ========== ESP LOGIC (NewModpack) ==========
+-- DeflectingPlayers shared
+getgenv().DeflectingPlayers = DeflectingPlayers
+local function isPlayerParrying(player)
+    if not player then return false end
+    local endTime = DeflectingPlayers[player]
+    return endTime and tick() < endTime
+end
+getgenv()._isPlayerParrying = isPlayerParrying
+
+local function getPlayerFromObj(obj)
+    local char = obj:FindFirstAncestorOfClass("Model")
+    return char and Players:GetPlayerFromCharacter(char)
+end
+
+getgenv()._KETY_OnEmit = function(self)
+    local espCfg = getgenv().espSettings
+    local rageCfg = getgenv().RageSettings
+    local wantKatana = (espCfg and espCfg.MasterEnabled and espCfg.Katana) or (rageCfg and rageCfg.Enabled and rageCfg.AntiKatana)
+    if not wantKatana then return end
+    if typeof(self) == "Instance" and self.Name == "bigstar" then
+        local p = getPlayerFromObj(self)
+        if p then
+            if not getgenv().DeflectingStartTimes then getgenv().DeflectingStartTimes = {} end
+            local now = tick()
+            if not DeflectingPlayers[p] or DeflectingPlayers[p] <= now then
+                getgenv().DeflectingStartTimes[p] = now
+            end
+            DeflectingPlayers[p] = now + 1
+        end
+    end
+end
+
+getgenv()._KETY_OnClear = function(self)
+    local espCfg = getgenv().espSettings
+    local rageCfg = getgenv().RageSettings
+    local wantKatana = (espCfg and espCfg.MasterEnabled and espCfg.Katana) or (rageCfg and rageCfg.Enabled and rageCfg.AntiKatana)
+    if not wantKatana then return end
+    if typeof(self) == "Instance" and self.Name == "bigstar" then
+        local p = getPlayerFromObj(self)
+        if p then DeflectingPlayers[p] = 0 end
+    end
+end
+
+getgenv()._ALSL_EnsureParticleHook = function()
+    if getgenv().ParticleHooked or not hookfunction then return end
+    getgenv().ParticleHooked = true
+    local _wrap = newcclosure or function(f) return f end
+    local _tempPE = Instance.new("ParticleEmitter")
+    local oldEmit; oldEmit = hookfunction(_tempPE.Emit, _wrap(function(self, count)
+        local fn = getgenv()._KETY_OnEmit
+        if fn then fn(self) end
+        return oldEmit(self, count)
+    end))
+    local oldClear; oldClear = hookfunction(_tempPE.Clear, _wrap(function(self)
+        local fn = getgenv()._KETY_OnClear
+        if fn then fn(self) end
+        return oldClear(self)
+    end))
+    _tempPE:Destroy()
+end
+
+local SeasonLibrary = nil
+task.delay(0.8, function()
+    pcall(function()
+        SeasonLibrary = require(ReplicatedStorage.Modules:WaitForChild("SeasonLibrary", 5))
+    end)
+end)
+
+local function getESPContainerParent()
+    local success, hui = pcall(function() return gethui() end)
+    if success and hui then return hui end
+    if CoreGui then return CoreGui end
+    return lp:WaitForChild("PlayerGui")
+end
+
+if getgenv().MyKETYESP then
+    getgenv().MyKETYESP:Destroy()
+end
+local espScreenGui = Instance.new("ScreenGui")
+espScreenGui.Name = "KETY_ESP_UI"
+espScreenGui.ResetOnSpawn = false
+espScreenGui.IgnoreGuiInset = true
+espScreenGui.Parent = getESPContainerParent()
+getgenv().MyKETYESP = espScreenGui
+
+local espContainer = Instance.new("Frame")
+espContainer.Name = "ESP_Container"
+espContainer.Size = UDim2.new(1, 0, 1, 0)
+espContainer.BackgroundTransparency = 1
+espContainer.Parent = espScreenGui
+
+local _espFont = (Drawing and Drawing.Fonts and Drawing.Fonts.UI) or Enum.Font.Code
+local espCache = {}
+
+local espSettings = {
+    MasterEnabled = false,
+    Box = false, BoxColor = Color3.fromRGB(255, 255, 255), BoxType = "Full",
+    BoxFill = false, BoxFillColor = Color3.fromRGB(255, 255, 255), BoxFillImage = false, BoxFillImageID = "",
+    Distance = false, DistanceColor = Color3.fromRGB(255, 255, 255),
+    Weapon = false, WeaponColor = Color3.fromRGB(255, 255, 255),
+    Ammo = false, AmmoColor = Color3.fromRGB(255, 255, 255),
+    Rank = false,
+    Katana = false, KatanaColor = Color3.fromRGB(255, 255, 255),
+    Bone = false, BoneColor = Color3.fromRGB(255, 255, 255),
+    Tracer = false, TracerColor = Color3.fromRGB(255, 255, 255),
+    Name = false, NameColor = Color3.fromRGB(255, 255, 255),
+    HP = false, HPColor = Color3.fromRGB(50, 255, 50),
+    TextStrokeColor = Color3.fromRGB(0, 0, 0),
+    WallESP = false,
+    WallESPColor = Color3.fromRGB(255, 80, 80),
+    WallESPNoWallColor = Color3.fromRGB(80, 255, 80),
+    WallESPTransparency = 0.5,
+}
+getgenv().espSettings = espSettings
+getgenv().ESPSettings_TeamCheck = false
+
+local teamEspCache = {}
+local teamEspSettings = {
+    Enabled = false,
+    Box = true, BoxColor = Color3.fromRGB(0, 200, 255), BoxType = "Full",
+    Name = true, NameColor = Color3.fromRGB(0, 200, 255),
+    HP = false, HPColor = Color3.fromRGB(50, 255, 50),
+    Tracer = false, TracerColor = Color3.fromRGB(0, 200, 255),
+    TextStrokeColor = Color3.fromRGB(0, 0, 0),
+}
+
+local _strokeCache = setmetatable({}, { __mode = "k" })
+local function safeSetStrokeColor(target, color)
+    if typeof(target) == "Instance" then
+        local s = _strokeCache[target]
+        if s == nil then
+            s = target:FindFirstChildOfClass("UIStroke") or false
+            _strokeCache[target] = s
+        end
+        if s and s.Color ~= color then
+            s.Color = color
+        end
+    end
+end
+
+local function createEspLine()
+    local line = Instance.new("Frame")
+    line.BorderSizePixel = 0
+    line.AnchorPoint = Vector2.new(0.5, 0.5)
+    line.ZIndex = 0
+    line.Visible = false
+    line.Parent = espContainer
+    local stroke = Instance.new("UIStroke")
+    stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+    stroke.Color = Color3.new(0, 0, 0)
+    stroke.Thickness = 1
+    stroke.Parent = line
+    return line
+end
+
+local function drawEspLine(frame, p1, p2, color)
+    local dir = p2 - p1
+    frame.Position = UDim2.new(0, (p1.X + p2.X) / 2, 0, (p1.Y + p2.Y) / 2)
+    frame.Size = UDim2.new(0, dir.Magnitude, 0, 1)
+    frame.Rotation = math.deg(math.atan2(dir.Y, dir.X))
+    frame.BackgroundColor3 = color
+    frame.Visible = true
+end
+
+local function createPlayerEsp(p)
+    if espCache[p] then return end
+
+    local billboard = Instance.new("BillboardGui")
+    billboard.Name = "WeaponInfo"
+    billboard.Size = UDim2.new(0, 200, 0, 60)
+    billboard.StudsOffset = Vector3.new(0, -4.5, 0)
+    billboard.AlwaysOnTop = true
+    billboard.MaxDistance = 5000
+    billboard.Enabled = false
+    billboard.Parent = espScreenGui
+
+    local ammoText = Instance.new("TextLabel")
+    ammoText.Size = UDim2.new(0, 200, 0, 16)
+    ammoText.AnchorPoint = Vector2.new(0.5, 1)
+    ammoText.BackgroundTransparency = 1
+    ammoText.TextStrokeTransparency = 1
+    ammoText.TextSize = 8
+    ammoText.Font = _espFont
+    ammoText.RichText = true
+    ammoText.Visible = false
+    ammoText.Parent = espContainer
+    Instance.new("UIStroke", ammoText)
+
+    local rankIcon = Instance.new("ImageLabel")
+    rankIcon.BackgroundTransparency = 1
+    rankIcon.Size = UDim2.new(0, 30, 0, 30)
+    rankIcon.AnchorPoint = Vector2.new(0.5, 1)
+    rankIcon.Visible = false
+    rankIcon.Parent = espContainer
+
+    local weaponText = Instance.new("TextLabel")
+    weaponText.Size = UDim2.new(1, 0, 0.5, 0)
+    weaponText.Position = UDim2.new(0, 0, 0.5, 0)
+    weaponText.BackgroundTransparency = 1
+    weaponText.TextStrokeTransparency = 1
+    weaponText.TextSize = 8
+    weaponText.Font = _espFont
+    weaponText.RichText = true
+    weaponText.Visible = false
+    weaponText.Parent = billboard
+    Instance.new("UIStroke", weaponText)
+
+    local hpBarBg = Instance.new("Frame")
+    hpBarBg.BackgroundColor3 = Color3.fromRGB(40, 40, 40)
+    hpBarBg.BorderSizePixel = 1
+    hpBarBg.BorderColor3 = Color3.new(0, 0, 0)
+    hpBarBg.Visible = false
+    hpBarBg.Parent = espContainer
+    local hpBarFill = Instance.new("Frame")
+    hpBarFill.BorderSizePixel = 0
+    hpBarFill.Parent = hpBarBg
+
+    espCache[p] = {
+        NameTag = Instance.new("TextLabel"),
+        DistanceTag = Instance.new("TextLabel"),
+        BoxLines = {
+            TL_H = createEspLine(), TL_V = createEspLine(),
+            TR_H = createEspLine(), TR_V = createEspLine(),
+            BL_H = createEspLine(), BL_V = createEspLine(),
+            BR_H = createEspLine(), BR_V = createEspLine()
+        },
+        BoxFill = Instance.new("ImageLabel"),
+        Tracer = createEspLine(),
+        WeaponBillboard = billboard,
+        WeaponText = weaponText,
+        AmmoText = ammoText,
+        RankIcon = rankIcon,
+        HPBarBg = hpBarBg,
+        HPBarFill = hpBarFill,
+        lastChar = nil,
+        boneRefs = {},
+        Bones = {
+            Head_Torso = createEspLine(),
+            Torso_LArm = createEspLine(),
+            Torso_RArm = createEspLine(),
+            Torso_LLeg = createEspLine(),
+            Torso_RLeg = createEspLine()
+        }
+    }
+
+    local c = espCache[p]
+    c.NameTag.BackgroundTransparency = 1; c.NameTag.Font = _espFont; c.NameTag.TextSize = 8; c.NameTag.TextStrokeTransparency = 1; c.NameTag.Visible = false; c.NameTag.Size = UDim2.new(0, 200, 0, 16); c.NameTag.AnchorPoint = Vector2.new(0.5, 1); c.NameTag.Parent = espContainer
+    Instance.new("UIStroke", c.NameTag)
+    c.DistanceTag.BackgroundTransparency = 1; c.DistanceTag.Font = _espFont; c.DistanceTag.TextSize = 8; c.DistanceTag.TextStrokeTransparency = 1; c.DistanceTag.Visible = false; c.DistanceTag.Size = UDim2.new(0, 200, 0, 16); c.DistanceTag.AnchorPoint = Vector2.new(0.5, 0); c.DistanceTag.Parent = espContainer
+    Instance.new("UIStroke", c.DistanceTag)
+
+    c.BoxFill.BackgroundTransparency = 0.5; c.BoxFill.BorderSizePixel = 0; c.BoxFill.Visible = false; c.BoxFill.Parent = espContainer
+end
+
+local function clearPlayerEsp(p)
+    if espCache[p] then
+        local c = espCache[p]
+        if c.NameTag then c.NameTag:Destroy() end
+        if c.DistanceTag then c.DistanceTag:Destroy() end
+        if c.BoxFill then c.BoxFill:Destroy() end
+        for _, l in pairs(c.BoxLines or {}) do l:Destroy() end
+        if c.Tracer then c.Tracer:Destroy() end
+        if c.WeaponBillboard then c.WeaponBillboard:Destroy() end
+        if c.AmmoText then c.AmmoText:Destroy() end
+        if c.RankIcon then c.RankIcon:Destroy() end
+        if c.HPBarBg then c.HPBarBg:Destroy() end
+        for _, b in pairs(c.Bones) do b:Destroy() end
+        espCache[p] = nil
+    end
+    if teamEspCache[p] then
+        local t = teamEspCache[p]
+        if t.NameTag then t.NameTag:Destroy() end
+        if t.BoxFill then t.BoxFill:Destroy() end
+        if t.Tracer then t.Tracer:Destroy() end
+        if t.HPBarBg then t.HPBarBg:Destroy() end
+        for _, l in pairs(t.BoxLines or {}) do l:Destroy() end
+        teamEspCache[p] = nil
+    end
+end
+
+local function createTeamPlayerEsp(p)
+    if teamEspCache[p] then return end
+    local c = {}
+    c.NameTag = Instance.new("TextLabel")
+    c.NameTag.BackgroundTransparency = 1
+    c.NameTag.Font = _espFont
+    c.NameTag.TextSize = 8
+    c.NameTag.TextStrokeTransparency = 1
+    c.NameTag.Visible = false
+    c.NameTag.Size = UDim2.new(0, 200, 0, 16)
+    c.NameTag.AnchorPoint = Vector2.new(0.5, 1)
+    c.NameTag.Parent = espContainer
+    Instance.new("UIStroke", c.NameTag)
+
+    c.BoxLines = {
+        TL_H = createEspLine(), TL_V = createEspLine(),
+        TR_H = createEspLine(), TR_V = createEspLine(),
+        BL_H = createEspLine(), BL_V = createEspLine(),
+        BR_H = createEspLine(), BR_V = createEspLine()
+    }
+
+    c.BoxFill = Instance.new("ImageLabel")
+    c.BoxFill.BackgroundTransparency = 0.7
+    c.BoxFill.BorderSizePixel = 0
+    c.BoxFill.Visible = false
+    c.BoxFill.Parent = espContainer
+
+    c.Tracer = createEspLine()
+
+    c.HPBarBg = Instance.new("Frame")
+    c.HPBarBg.BackgroundColor3 = Color3.fromRGB(40, 40, 40)
+    c.HPBarBg.BorderSizePixel = 1
+    c.HPBarBg.BorderColor3 = Color3.new(0, 0, 0)
+    c.HPBarBg.Visible = false
+    c.HPBarBg.Parent = espContainer
+    c.HPBarFill = Instance.new("Frame")
+    c.HPBarFill.BorderSizePixel = 0
+    c.HPBarFill.Parent = c.HPBarBg
+
+    teamEspCache[p] = c
+end
+
+local _espConns = {}
+_espConns[#_espConns + 1] = Players.PlayerRemoving:Connect(clearPlayerEsp)
+for _, p in pairs(Players:GetPlayers()) do
+    if p ~= lp then
+        _espConns[#_espConns + 1] = p.CharacterAdded:Connect(function() clearPlayerEsp(p) end)
+    end
+end
+_espConns[#_espConns + 1] = Players.PlayerAdded:Connect(function(p)
+    _espConns[#_espConns + 1] = p.CharacterAdded:Connect(function() clearPlayerEsp(p) end)
+end)
+
+local function getBonePos(ref, cam)
+    if ref and cam then
+        local pos, onScreen = cam:WorldToViewportPoint(ref.Position)
+        if onScreen then return Vector2.new(pos.X, pos.Y) end
+    end
+    return nil
+end
+
+local function updateBoneRefs(cache, char)
+    if cache.lastChar == char then return end
+    cache.lastChar = char
+    cache.boneRefs = {
+        Head = char:FindFirstChild("Head"),
+        Torso = char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso") or char:FindFirstChild("HumanoidRootPart"),
+        LArm = char:FindFirstChild("LeftLowerArm") or char:FindFirstChild("Left Arm"),
+        RArm = char:FindFirstChild("RightLowerArm") or char:FindFirstChild("Right Arm"),
+        LLeg = char:FindFirstChild("LeftLowerLeg") or char:FindFirstChild("Left Leg"),
+        RLeg = char:FindFirstChild("RightLowerLeg") or char:FindFirstChild("Right Leg"),
+    }
+end
+
+local function isPlayerBehindWall(char)
+    local root = char and char:FindFirstChild("HumanoidRootPart")
+    if not root then return false end
+    return isBehindWall(root.Position, char, true, false)
+end
+
+local wallEspHighlightCache = {}
+
+local function getOrCreateHighlight(p, char)
+    local h = wallEspHighlightCache[p]
+    if h and h.Parent == char then return h end
+    if h then h:Destroy() end
+    local nh = Instance.new("Highlight")
+    nh.Name = "KETY_WallESP"
+    nh.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+    nh.FillTransparency = espSettings.WallESPTransparency
+    nh.OutlineTransparency = espSettings.WallESPTransparency
+    nh.Parent = char
+    wallEspHighlightCache[p] = nh
+    return nh
+end
+
+local function clearHighlight(p)
+    local h = wallEspHighlightCache[p]
+    if h then
+        h:Destroy()
+        wallEspHighlightCache[p] = nil
+    end
+end
+
+local function hidePlayerEspCache(c)
+    if not c or c._isHidden then return end
+    c._isHidden = true
+    c.NameTag.Visible = false
+    c.DistanceTag.Visible = false
+    if c.BoxFill then c.BoxFill.Visible = false end
+    for _, l in pairs(c.BoxLines or {}) do l.Visible = false end
+    c.Tracer.Visible = false
+    c.WeaponBillboard.Enabled = false
+    if c.AmmoText then c.AmmoText.Visible = false end
+    if c.RankIcon then c.RankIcon.Visible = false end
+    if c.HPBarBg then c.HPBarBg.Visible = false end
+    for _, b in pairs(c.Bones) do b.Visible = false end
+end
+
+local _wallCheckCache = {}
+local _espLastTime = 0
+local _espWasDisabled = true
+_espConns[#_espConns + 1] = RunService.Heartbeat:Connect(function()
+    if not espSettings.MasterEnabled then
+        if not _espWasDisabled then
+            _espWasDisabled = true
+            for p, c in pairs(espCache) do
+                hidePlayerEspCache(c)
+                clearHighlight(p)
+            end
+            for p in pairs(wallEspHighlightCache) do clearHighlight(p) end
+        end
+        return
+    end
+    _espWasDisabled = false
+
+    local now = tick()
+    if now - _espLastTime < 0.03 then return end
+    _espLastTime = now
+
+    local cam = workspace.CurrentCamera
+    if not cam then return end
+
+    for _, p in pairs(Players:GetPlayers()) do
+        if p == lp then continue end
+
+        local char = p.Character
+        local hum = char and char:FindFirstChild("Humanoid")
+        local rootPart = char and char:FindFirstChild("HumanoidRootPart")
+        local head = char and (char:FindFirstChild("Head") or char:FindFirstChild("HitboxHead") or rootPart)
+
+        if not char or not hum or hum.Health <= 0 or not rootPart or not head or not isEnemy(p, getgenv().ESPSettings_TeamCheck) then
+            hidePlayerEspCache(espCache[p])
+            clearHighlight(p)
+            continue
+        end
+
+        if espSettings.WallESP then
+            local hl = getOrCreateHighlight(p, char)
+            local wc = _wallCheckCache[p]
+            if not wc or now - wc.t > 0.15 then
+                wc = { t = now, v = isPlayerBehindWall(char) }
+                _wallCheckCache[p] = wc
+            end
+            local targetColor = wc.v and espSettings.WallESPColor or espSettings.WallESPNoWallColor
+            local targetTrans = espSettings.WallESPTransparency
+            if not hl.Enabled then hl.Enabled = true end
+            if hl.FillColor ~= targetColor then
+                hl.FillColor = targetColor
+                hl.OutlineColor = targetColor
+            end
+            if hl.FillTransparency ~= targetTrans then
+                hl.FillTransparency = targetTrans
+                hl.OutlineTransparency = targetTrans
+            end
+        else
+            clearHighlight(p)
+        end
+
+        createPlayerEsp(p)
+        local cache = espCache[p]
+        cache._isHidden = false
+
+        local rootPos, onScreen = cam:WorldToViewportPoint(rootPart.Position)
+        local distance = math.floor((cam.CFrame.Position - rootPart.Position).Magnitude)
+
+        if espSettings.Weapon or espSettings.Ammo then
+            cache.WeaponBillboard.Adornee = rootPart
+            cache.WeaponBillboard.Enabled = true
+
+            local fighter = nil
+            if FighterController and typeof(FighterController.GetFighter) == "function" then
+                fighter = FighterController:GetFighter(p)
+            end
+
+            if espSettings.Weapon then
+                cache.WeaponText.TextColor3 = espSettings.WeaponColor
+                safeSetStrokeColor(cache.WeaponText, espSettings.TextStrokeColor or Color3.fromRGB(0, 0, 0))
+                local weaponName = "None"
+                if fighter and fighter.EquippedItem then
+                    weaponName = fighter.EquippedItem.Name
+                end
+                cache.WeaponText.Text = weaponName
+                cache.WeaponText.Visible = true
+            else
+                cache.WeaponText.Visible = false
+            end
+
+            if espSettings.Ammo then
+                cache.AmmoText.TextColor3 = espSettings.AmmoColor
+                safeSetStrokeColor(cache.AmmoText, espSettings.TextStrokeColor or Color3.fromRGB(0, 0, 0))
+                local ammoStr = ""
+                if fighter and fighter.EquippedItem then
+                    local ammo = fighter.EquippedItem:Get("Ammo")
+                    local reserve = fighter.EquippedItem:Get("AmmoReserve")
+                    if ammo then
+                        ammoStr = string.format("Ammo: %d / %s", ammo, reserve or "0")
+                    end
+                end
+                if ammoStr ~= "" then
+                    cache.AmmoText.Text = ammoStr
+                    cache.AmmoText.Visible = true
+                else
+                    cache.AmmoText.Visible = false
+                end
+            else
+                cache.AmmoText.Visible = false
+            end
+        else
+            cache.WeaponBillboard.Enabled = false
+            cache.AmmoText.Visible = false
+        end
+
+        if onScreen then
+            local headWorld = rootPart.Position + Vector3.new(0, 3.2, 0)
+            local feetWorld = rootPart.Position + Vector3.new(0, -3.2, 0)
+            local headScreen = cam:WorldToViewportPoint(headWorld)
+            local feetScreen = cam:WorldToViewportPoint(feetWorld)
+            local height = math.abs(headScreen.Y - feetScreen.Y)
+            local width = height / 1.7
+
+            local topPos = Vector2.new(rootPos.X, headScreen.Y)
+            local botPos = Vector2.new(rootPos.X, feetScreen.Y)
+            local currentTopY = topPos.Y - 5
+
+            if espSettings.Name then
+                local text = p.Name
+                local color = espSettings.NameColor
+                if espSettings.Katana and isPlayerParrying(p) then
+                    text = text .. " [Parrying]"
+                    color = espSettings.KatanaColor
+                end
+                cache.NameTag.Text = text
+                cache.NameTag.TextColor3 = color
+                safeSetStrokeColor(cache.NameTag, espSettings.TextStrokeColor or Color3.fromRGB(0, 0, 0))
+                cache.NameTag.Position = UDim2.new(0, topPos.X, 0, currentTopY)
+                cache.NameTag.Visible = true
+                currentTopY = currentTopY - 10
+            else
+                cache.NameTag.Visible = false
+            end
+
+            if cache.AmmoText.Visible then
+                cache.AmmoText.Position = UDim2.new(0, topPos.X, 0, currentTopY)
+                currentTopY = currentTopY - 10
+            end
+
+            if espSettings.Rank and SeasonLibrary then
+                local eloStat = p:FindFirstChild("CustomLeaderstats") and p.CustomLeaderstats:FindFirstChild("Current ELO")
+                if eloStat and eloStat.Value then
+                    local elo = eloStat.Value
+                    if cache._lastElo ~= elo then
+                        cache._lastElo = elo
+                        local lbRank = nil
+                        pcall(function() lbRank = SeasonLibrary:GetHighestELOLeaderboardRanking(elo, p.UserId) end)
+                        local rankName = nil
+                        pcall(function() rankName = SeasonLibrary:GetRank(elo, p.UserId, lbRank) end)
+                        local rankInfo = rankName and SeasonLibrary.CurrentSeason.RankProfile.Ranks[rankName]
+                        cache._cachedRankImage = rankInfo and rankInfo.Image or false
+                    end
+                    if cache._cachedRankImage then
+                        cache.RankIcon.Image = cache._cachedRankImage
+                        cache.RankIcon.Position = UDim2.new(0, topPos.X, 0, currentTopY)
+                        cache.RankIcon.Visible = true
+                    else
+                        cache.RankIcon.Visible = false
+                    end
+                else
+                    cache.RankIcon.Visible = false
+                end
+            else
+                cache.RankIcon.Visible = false
+            end
+
+            if espSettings.Box then
+                local tl = Vector2.new(topPos.X - (width / 2), topPos.Y)
+                local tr = Vector2.new(topPos.X + (width / 2), topPos.Y)
+                local bl = Vector2.new(topPos.X - (width / 2), botPos.Y)
+                local br = Vector2.new(topPos.X + (width / 2), botPos.Y)
+
+                if espSettings.BoxType == "Corner" then
+                    local len = math.min(width, height) / 3
+                    drawEspLine(cache.BoxLines.TL_H, tl, tl + Vector2.new(len, 0), espSettings.BoxColor)
+                    drawEspLine(cache.BoxLines.TL_V, tl, tl + Vector2.new(0, len), espSettings.BoxColor)
+                    drawEspLine(cache.BoxLines.TR_H, tr - Vector2.new(len, 0), tr, espSettings.BoxColor)
+                    drawEspLine(cache.BoxLines.TR_V, tr, tr + Vector2.new(0, len), espSettings.BoxColor)
+                    drawEspLine(cache.BoxLines.BL_H, bl, bl + Vector2.new(len, 0), espSettings.BoxColor)
+                    drawEspLine(cache.BoxLines.BL_V, bl - Vector2.new(0, len), bl, espSettings.BoxColor)
+                    drawEspLine(cache.BoxLines.BR_H, br - Vector2.new(len, 0), br, espSettings.BoxColor)
+                    drawEspLine(cache.BoxLines.BR_V, br - Vector2.new(0, len), br, espSettings.BoxColor)
+                else
+                    drawEspLine(cache.BoxLines.TL_H, tl, tr, espSettings.BoxColor)
+                    drawEspLine(cache.BoxLines.BL_H, bl, br, espSettings.BoxColor)
+                    drawEspLine(cache.BoxLines.TL_V, tl, bl, espSettings.BoxColor)
+                    drawEspLine(cache.BoxLines.TR_V, tr, br, espSettings.BoxColor)
+                    cache.BoxLines.TR_H.Visible = false
+                    cache.BoxLines.BL_V.Visible = false
+                    cache.BoxLines.BR_H.Visible = false
+                    cache.BoxLines.BR_V.Visible = false
+                end
+
+                local strokeColor = espSettings.TextStrokeColor or Color3.fromRGB(0, 0, 0)
+                for _, l in pairs(cache.BoxLines) do
+                    safeSetStrokeColor(l, strokeColor)
+                end
+
+                if espSettings.BoxFill then
+                    if espSettings.BoxFillImage and espSettings.BoxFillImageID ~= "" then
+                        cache.BoxFill.Image = "rbxassetid://" .. espSettings.BoxFillImageID
+                        cache.BoxFill.ImageColor3 = Color3.new(1, 1, 1)
+                        cache.BoxFill.BackgroundColor3 = espSettings.BoxFillColor
+                        cache.BoxFill.BackgroundTransparency = 1
+                        cache.BoxFill.ImageTransparency = 0.5
+                    else
+                        cache.BoxFill.Image = ""
+                        cache.BoxFill.BackgroundColor3 = espSettings.BoxFillColor
+                        cache.BoxFill.BackgroundTransparency = 0.5
+                    end
+                    cache.BoxFill.Size = UDim2.new(0, width, 0, height)
+                    cache.BoxFill.Position = UDim2.new(0, topPos.X - (width / 2), 0, topPos.Y)
+                    cache.BoxFill.Visible = true
+                else
+                    cache.BoxFill.Visible = false
+                end
+            else
+                for _, line in pairs(cache.BoxLines) do line.Visible = false end
+                if cache.BoxFill then cache.BoxFill.Visible = false end
+            end
+
+            if espSettings.HP and cache.HPBarBg then
+                local hpW = 2
+                cache.HPBarBg.Size = UDim2.new(0, hpW, 0, height)
+                cache.HPBarBg.Position = UDim2.new(0, topPos.X - (width / 2) - hpW - 4, 0, topPos.Y)
+                local hpPct = math.clamp(hum.Health / hum.MaxHealth, 0, 1)
+                cache.HPBarFill.Size = UDim2.new(1, 0, hpPct, 0)
+                cache.HPBarFill.Position = UDim2.new(0, 0, 1 - hpPct, 0)
+                cache.HPBarFill.BackgroundColor3 = Color3.new(1 - hpPct, hpPct, 0)
+                cache.HPBarBg.BorderColor3 = espSettings.TextStrokeColor or Color3.fromRGB(0, 0, 0)
+                cache.HPBarBg.Visible = true
+                cache.HPBarFill.Visible = true
+            elseif cache.HPBarBg then
+                cache.HPBarBg.Visible = false
+            end
+
+            if espSettings.Distance then
+                local hpPctInt = math.floor((hum.Health / hum.MaxHealth) * 100)
+                cache.DistanceTag.Text = string.format("[ %dm ] [ %d%% ]", distance, hpPctInt)
+                cache.DistanceTag.TextColor3 = espSettings.DistanceColor
+                safeSetStrokeColor(cache.DistanceTag, espSettings.TextStrokeColor or Color3.fromRGB(0, 0, 0))
+                cache.DistanceTag.Position = UDim2.new(0, topPos.X, 0, botPos.Y + 2)
+                cache.DistanceTag.Visible = true
+
+                if cache.WeaponBillboard.Enabled then
+                    cache.WeaponBillboard.StudsOffset = Vector3.new(0, -4.5 - ((botPos.Y - topPos.Y) / 100), 0)
+                end
+            else
+                cache.DistanceTag.Visible = false
+            end
+
+            if espSettings.Tracer then
+                local center = Vector2.new(cam.ViewportSize.X / 2, cam.ViewportSize.Y)
+                drawEspLine(cache.Tracer, center, botPos, espSettings.TracerColor)
+            else
+                cache.Tracer.Visible = false
+            end
+
+            if espSettings.Bone then
+                updateBoneRefs(cache, char)
+                local br = cache.boneRefs
+                local h = getBonePos(br.Head, cam)
+                local t = getBonePos(br.Torso, cam)
+                local la = getBonePos(br.LArm, cam)
+                local ra = getBonePos(br.RArm, cam)
+                local ll = getBonePos(br.LLeg, cam)
+                local rl = getBonePos(br.RLeg, cam)
+
+                if h and t then drawEspLine(cache.Bones.Head_Torso, h, t, espSettings.BoneColor) else cache.Bones.Head_Torso.Visible = false end
+                if t and la then drawEspLine(cache.Bones.Torso_LArm, t, la, espSettings.BoneColor) else cache.Bones.Torso_LArm.Visible = false end
+                if t and ra then drawEspLine(cache.Bones.Torso_RArm, t, ra, espSettings.BoneColor) else cache.Bones.Torso_RArm.Visible = false end
+                if t and ll then drawEspLine(cache.Bones.Torso_LLeg, t, ll, espSettings.BoneColor) else cache.Bones.Torso_LLeg.Visible = false end
+                if t and rl then drawEspLine(cache.Bones.Torso_RLeg, t, rl, espSettings.BoneColor) else cache.Bones.Torso_RLeg.Visible = false end
+            else
+                for _, b in pairs(cache.Bones) do b.Visible = false end
+            end
+        else
+            hidePlayerEspCache(cache)
+        end
+    end
+end)
+
+-- ========== TEAM ESP LOOP (NewModpack) ==========
+local _teamEspLastTime = 0
+local _teamEspWasDisabled = false
+_espConns[#_espConns + 1] = RunService.Heartbeat:Connect(function()
+    if not teamEspSettings.Enabled then
+        if not _teamEspWasDisabled then
+            _teamEspWasDisabled = true
+            for _, c in pairs(teamEspCache) do
+                c.NameTag.Visible = false
+                c.BoxFill.Visible = false
+                c.Tracer.Visible = false
+                c.HPBarBg.Visible = false
+                for _, l in pairs(c.BoxLines or {}) do l.Visible = false end
+            end
+        end
+        return
+    end
+
+    local now = tick()
+    if now - _teamEspLastTime < 0.03 then return end
+    _teamEspLastTime = now
+
+    local cam = workspace.CurrentCamera
+    if not cam then return end
+
+    local myID = lp:GetAttribute("TeamID")
+    if not myID then
+        if not _teamEspWasDisabled then
+            _teamEspWasDisabled = true
+            for _, c in pairs(teamEspCache) do
+                c.NameTag.Visible = false
+                c.BoxFill.Visible = false
+                c.Tracer.Visible = false
+                c.HPBarBg.Visible = false
+                for _, l in pairs(c.BoxLines or {}) do l.Visible = false end
+            end
+        end
+        return
+    end
+    _teamEspWasDisabled = false
+
+    for _, p in pairs(Players:GetPlayers()) do
+        if p == lp then continue end
+
+        local theirID = p:GetAttribute("TeamID")
+        local isSameTeam = theirID ~= nil and theirID == myID
+
+        local char = p.Character
+        local hum = char and char:FindFirstChild("Humanoid")
+        local rootPart = char and char:FindFirstChild("HumanoidRootPart")
+
+        if not isSameTeam or not char or not hum or hum.Health <= 0 or not rootPart then
+            if teamEspCache[p] then
+                local c = teamEspCache[p]
+                c.NameTag.Visible = false
+                c.BoxFill.Visible = false
+                c.Tracer.Visible = false
+                c.HPBarBg.Visible = false
+                for _, l in pairs(c.BoxLines or {}) do l.Visible = false end
+            end
+            continue
+        end
+
+        createTeamPlayerEsp(p)
+        local c = teamEspCache[p]
+
+        local rootPos, onScreen = cam:WorldToViewportPoint(rootPart.Position)
+        if not onScreen then
+            c.NameTag.Visible = false
+            c.BoxFill.Visible = false
+            c.Tracer.Visible = false
+            c.HPBarBg.Visible = false
+            for _, l in pairs(c.BoxLines or {}) do l.Visible = false end
+            continue
+        end
+
+        local headWorld = rootPart.Position + Vector3.new(0, 3.2, 0)
+        local feetWorld = rootPart.Position + Vector3.new(0, -3.2, 0)
+        local headScreen = cam:WorldToViewportPoint(headWorld)
+        local feetScreen = cam:WorldToViewportPoint(feetWorld)
+        local height = math.abs(headScreen.Y - feetScreen.Y)
+        local width = height / 1.7
+
+        local topPos = Vector2.new(rootPos.X, headScreen.Y)
+        local botPos = Vector2.new(rootPos.X, feetScreen.Y)
+        local currentTopY = topPos.Y - 5
+
+        if teamEspSettings.Name then
+            c.NameTag.Text = "[TEAM] " .. p.Name
+            c.NameTag.TextColor3 = teamEspSettings.NameColor
+            safeSetStrokeColor(c.NameTag, teamEspSettings.TextStrokeColor or Color3.fromRGB(0, 0, 0))
+            c.NameTag.Position = UDim2.new(0, topPos.X, 0, currentTopY)
+            c.NameTag.Visible = true
+            currentTopY = currentTopY - 10
+        else
+            c.NameTag.Visible = false
+        end
+
+        if teamEspSettings.Box then
+            local tl = Vector2.new(topPos.X - width / 2, topPos.Y)
+            local tr = Vector2.new(topPos.X + width / 2, topPos.Y)
+            local bl = Vector2.new(topPos.X - width / 2, botPos.Y)
+            local br = Vector2.new(topPos.X + width / 2, botPos.Y)
+
+            if teamEspSettings.BoxType == "Corner" then
+                local len = math.min(width, height) / 3
+                drawEspLine(c.BoxLines.TL_H, tl, tl + Vector2.new(len, 0), teamEspSettings.BoxColor)
+                drawEspLine(c.BoxLines.TL_V, tl, tl + Vector2.new(0, len), teamEspSettings.BoxColor)
+                drawEspLine(c.BoxLines.TR_H, tr - Vector2.new(len, 0), tr, teamEspSettings.BoxColor)
+                drawEspLine(c.BoxLines.TR_V, tr, tr + Vector2.new(0, len), teamEspSettings.BoxColor)
+                drawEspLine(c.BoxLines.BL_H, bl, bl + Vector2.new(len, 0), teamEspSettings.BoxColor)
+                drawEspLine(c.BoxLines.BL_V, bl - Vector2.new(0, len), bl, teamEspSettings.BoxColor)
+                drawEspLine(c.BoxLines.BR_H, br - Vector2.new(len, 0), br, teamEspSettings.BoxColor)
+                drawEspLine(c.BoxLines.BR_V, br - Vector2.new(0, len), br, teamEspSettings.BoxColor)
+            else
+                drawEspLine(c.BoxLines.TL_H, tl, tr, teamEspSettings.BoxColor)
+                drawEspLine(c.BoxLines.BL_H, bl, br, teamEspSettings.BoxColor)
+                drawEspLine(c.BoxLines.TL_V, tl, bl, teamEspSettings.BoxColor)
+                drawEspLine(c.BoxLines.TR_V, tr, br, teamEspSettings.BoxColor)
+                c.BoxLines.TR_H.Visible = false
+                c.BoxLines.BL_V.Visible = false
+                c.BoxLines.BR_H.Visible = false
+                c.BoxLines.BR_V.Visible = false
+            end
+            c.BoxFill.BackgroundColor3 = teamEspSettings.BoxColor
+            c.BoxFill.Size = UDim2.new(0, width, 0, height)
+            c.BoxFill.Position = UDim2.new(0, topPos.X - width / 2, 0, topPos.Y)
+            c.BoxFill.Visible = false
+        else
+            for _, l in pairs(c.BoxLines) do l.Visible = false end
+            c.BoxFill.Visible = false
+        end
+
+        if teamEspSettings.HP then
+            local hpPct = math.clamp(hum.Health / hum.MaxHealth, 0, 1)
+            local hpW = 2
+            c.HPBarBg.Size = UDim2.new(0, hpW, 0, height)
+            c.HPBarBg.Position = UDim2.new(0, topPos.X - width / 2 - hpW - 4, 0, topPos.Y)
+            c.HPBarFill.Size = UDim2.new(1, 0, hpPct, 0)
+            c.HPBarFill.Position = UDim2.new(0, 0, 1 - hpPct, 0)
+            c.HPBarFill.BackgroundColor3 = Color3.new(1 - hpPct, hpPct, 0)
+            c.HPBarBg.Visible = true
+        else
+            c.HPBarBg.Visible = false
+        end
+
+        if teamEspSettings.Tracer then
+            local center = Vector2.new(cam.ViewportSize.X / 2, cam.ViewportSize.Y)
+            drawEspLine(c.Tracer, center, botPos, teamEspSettings.TracerColor)
+        else
+            c.Tracer.Visible = false
+        end
+    end
+end)
+
+
+-- ==================== VISUALS ====================
+local VisSec = Window:CreateTabSection("Visuals", true)
+
+-- 1. ESP
+local EspTab = VisSec:CreateTab({ Name = "ESP", Columns = 2 }, "EspTab")
+local EspBox = EspTab:CreateGroupbox({ Name = "ESP", Column = 1 }, "VIS_ESP")
+EspBox:CreateToggle({ Name = "Enabled", CurrentValue = false, Style = 2, Callback = function(v)
+    espSettings.MasterEnabled = v
+    if not v then
+        for _, c in pairs(espCache) do hidePlayerEspCache(c) end
+        for p in pairs(wallEspHighlightCache) do clearHighlight(p) end
+    end
+end }, "ESP_Enabled")
+EspBox:CreateDivider()
+EspBox:CreateToggle({ Name = "Box", CurrentValue = false, Style = 2, Callback = function(v) espSettings.Box = v end }, "ESP_Box")
+EspBox:CreateColorPicker({ Name = "Box Color", CurrentValue = Color3.fromRGB(255, 95, 115), Callback = function(c) espSettings.BoxColor = c end }, "ESP_Box_Color")
+local espTypeLbl = EspBox:CreateLabel({ Name = "Box Type" }, "ESP_BoxTypeLbl")
+espTypeLbl:AddDropdown({ Options = { "Full", "Corner" }, CurrentOption = { "Full" }, Callback = function(opt)
+    espSettings.BoxType = (type(opt) == "table" and opt[1]) or opt or "Full"
+end })
+EspBox:CreateToggle({ Name = "Box fill", CurrentValue = false, Style = 2, Callback = function(v) espSettings.BoxFill = v end }, "ESP_BoxFill")
+EspBox:CreateColorPicker({ Name = "Box Fill Color", CurrentValue = Color3.fromRGB(255, 95, 115), Transparency = 0.7, Callback = function(c) espSettings.BoxFillColor = c end }, "ESP_BoxFill_Color")
+EspBox:CreateToggle({ Name = "Use Image Fill", CurrentValue = false, Style = 2, Callback = function(v) espSettings.BoxFillImage = v end }, "ESP_BoxFillImage")
+EspBox:CreateInput({ Name = "Image ID", PlaceholderText = "e.g. 123456789", Callback = function(v) espSettings.BoxFillImageID = tostring(v or "") end }, "ESP_BoxFillImageID")
+EspBox:CreateToggle({ Name = "DistanceEsp", CurrentValue = false, Style = 2, Callback = function(v) espSettings.Distance = v end }, "ESP_Distance")
+EspBox:CreateColorPicker({ Name = "Distance Color", CurrentValue = Color3.fromRGB(255, 255, 255), Callback = function(c) espSettings.DistanceColor = c end }, "ESP_Distance_Color")
+EspBox:CreateToggle({ Name = "WeaponESP", CurrentValue = false, Style = 2, Callback = function(v) espSettings.Weapon = v end }, "ESP_Weapon")
+EspBox:CreateColorPicker({ Name = "Weapon Color", CurrentValue = Color3.fromRGB(255, 255, 255), Callback = function(c) espSettings.WeaponColor = c end }, "ESP_Weapon_Color")
+EspBox:CreateToggle({ Name = "AmmoESP", CurrentValue = false, Style = 2, Callback = function(v) espSettings.Ammo = v end }, "ESP_Ammo")
+EspBox:CreateColorPicker({ Name = "Ammo Color", CurrentValue = Color3.fromRGB(255, 255, 255), Callback = function(c) espSettings.AmmoColor = c end }, "ESP_Ammo_Color")
+EspBox:CreateToggle({ Name = "RankESP", CurrentValue = false, Style = 2, Callback = function(v) espSettings.Rank = v end }, "ESP_Rank")
+EspBox:CreateToggle({ Name = "KatanaESP", CurrentValue = false, Style = 2, Callback = function(v)
+    espSettings.Katana = v
+    if v and getgenv()._ALSL_EnsureParticleHook then getgenv()._ALSL_EnsureParticleHook() end
+end }, "ESP_Katana")
+EspBox:CreateColorPicker({ Name = "Katana Color", CurrentValue = Color3.fromRGB(255, 200, 80), Callback = function(c) espSettings.KatanaColor = c end }, "ESP_Katana_Color")
+EspBox:CreateToggle({ Name = "BoneESP", CurrentValue = false, Style = 2, Callback = function(v) espSettings.Bone = v end }, "ESP_Bone")
+EspBox:CreateColorPicker({ Name = "Bone Color", CurrentValue = Color3.fromRGB(255, 255, 255), Callback = function(c) espSettings.BoneColor = c end }, "ESP_Bone_Color")
+EspBox:CreateToggle({ Name = "TracerESP", CurrentValue = false, Style = 2, Callback = function(v) espSettings.Tracer = v end }, "ESP_Tracer")
+EspBox:CreateColorPicker({ Name = "Tracer Color", CurrentValue = Color3.fromRGB(255, 255, 255), Callback = function(c) espSettings.TracerColor = c end }, "ESP_Tracer_Color")
+EspBox:CreateToggle({ Name = "NameESP", CurrentValue = false, Style = 2, Callback = function(v) espSettings.Name = v end }, "ESP_Name")
+EspBox:CreateColorPicker({ Name = "Name Color", CurrentValue = Color3.fromRGB(255, 255, 255), Callback = function(c) espSettings.NameColor = c end }, "ESP_Name_Color")
+
+local TeamEspBox = EspTab:CreateGroupbox({ Name = "Team ESP", Column = 2 }, "VIS_TeamESP")
+TeamEspBox:CreateToggle({ Name = "Enabled", CurrentValue = false, Style = 2, Callback = function(v)
+    teamEspSettings.Enabled = v
+    if not v then
+        for _, c in pairs(teamEspCache) do hidePlayerEspCache(c) end
+    end
+end }, "TESP_Enabled")
+TeamEspBox:CreateColorPicker({ Name = "Team Color", CurrentValue = Color3.fromRGB(110, 220, 165), Callback = function(c)
+    teamEspSettings.BoxColor = c
+    teamEspSettings.NameColor = c
+    teamEspSettings.TracerColor = c
+end }, "TESP_Color")
+
+-- 2. Resolution
+local resEnabled = false
+local resRatio = 0.75
+RunService.RenderStepped:Connect(function()
+    if not resEnabled then return end
+    local cam = workspace.CurrentCamera
+    if not cam then return end
+    cam.CFrame = cam.CFrame * CFrame.new(0, 0, 0, 1, 0, 0, 0, resRatio, 0, 0, 0, 1)
+end)
+
+local ResTab = VisSec:CreateTab({ Name = "Resolution", Columns = 1 }, "ResTab")
+local ResBox = ResTab:CreateGroupbox({ Name = "Resolution", Column = 1 }, "VIS_Res")
+ResBox:CreateToggle({ Name = "Enabled", CurrentValue = false, Style = 2, Callback = function(v) resEnabled = v end }, "RES_Enabled")
+ResBox:CreateSlider({ Name = "Stretch Scale", Range = { 0.3, 1.5 }, Increment = 0.05, CurrentValue = 0.75, Callback = function(v) resRatio = v end }, "RES_Scale")
+
+-- ==================== MISC ====================
+local _setUnlockAllEnabled, _uaRefreshFn
+-- ========== UNLOCK ALL (MISC) ==========
+task.wait()
+local _uaCleanup = nil
+;(function()
+    local _cloneref = cloneref or function(x) return x end
+    local _getid = getthreadidentity or getidentity or function() return 8 end
+    local _rawsetid = setthreadidentity or set_thread_identity or setidentity or function() end
+    local function _setid(id)
+        pcall(_rawsetid, id)
+    end
+    local function _restoreId(oldId)
+        local target = (type(oldId) == "number" and oldId >= 7) and oldId or 8
+        pcall(_rawsetid, target)
+    end
+
+    if not getgenv()._KETY_OrigRequire then
+        getgenv()._KETY_OrigRequire = require
+    end
+    if not getgenv()._KETY_ReqCache then
+        getgenv()._KETY_ReqCache = {}
+    end
+    local _origRequire = getgenv()._KETY_OrigRequire
+    local _reqCache = getgenv()._KETY_ReqCache
+    local function _uaRequire(mod, ...)
+        if mod ~= nil and _reqCache[mod] ~= nil then
+            return _reqCache[mod]
+        end
+        _fixId()
+        local res = table.pack(pcall(_origRequire, mod, ...))
+        _fixId()
+        if not res[1] then
+            error(res[2], 2)
+        end
+        if mod ~= nil and res[2] ~= nil then
+            _reqCache[mod] = res[2]
+        end
+        return table.unpack(res, 2, res.n)
+    end
+
+    local _plrs = _cloneref(game:GetService("Players"))
+    local _rs   = _cloneref(game:GetService("ReplicatedStorage"))
+    local _cs   = _cloneref(game:GetService("CollectionService"))
+    local _lp   = _plrs.LocalPlayer or lp
+
+    local _uaInitialized = false
+    local _uaInitializing = false
+    local _ncHookedThisRun = false
+    local _pendingConfigState = nil
+
+    local _eq, _favs = {}, {}
+    local _lastWep = nil
+    local _isInvertedState = false
+    local _noneCosmetic = "NONE_COSMETIC"
+    local _vmRestoreDatas = {}
+    local _buildingWep = nil
+    local _cachedInv = nil
+    local _dataRestore = nil
+
+    local _enumLib, _toEnumTbl
+    local _cosLib, _itmLib, _datUtil, _datCtrl, _fightCtrl
+    local _equipment, _lobby, _cosmeticSlot, _cosmeticViewportFrame
+    local _clientEntity, _clientItem, _clientViewModel
+
+    local _cosTypes = { "Skin", "Wrap", "Charm", "Finisher", "Dance", "Emote" }
+    local _itemCosSet = { Skin = true, Wrap = true, Charm = true, Finisher = true }
+
+    getgenv().UnlockAllEnabled = false
+
+    local ua = {
+        enabled = false,
+        eq = _eq,
+        favs = _favs,
+        lastWep = nil,
+        isInvertedState = false,
+        vmRestoreDatas = _vmRestoreDatas,
+    }
+    getgenv()._ALSL_UA = ua
+
+    local function _encKey(k)
+        if type(k) ~= "string" then return k end
+        if _toEnumTbl and rawget(_toEnumTbl, k) ~= nil then return rawget(_toEnumTbl, k) end
+        if _enumLib and _enumLib.ToEnum then
+            local ok, v = pcall(_enumLib.ToEnum, _enumLib, k)
+            if ok and v ~= nil then return v end
+        end
+        return k
+    end
+
+    local function _encTable(t)
+        local out = {}
+        for k, v in next, t, nil do
+            out[type(k) == "string" and _encKey(k) or k] = v
+        end
+        return out
+    end
+
+    local function _isCosType(cosObj)
+        if not cosObj then return false end
+        local t = rawget(cosObj, "Type") or cosObj.Type
+        for _, ct in ipairs(_cosTypes) do
+            if t == ct then return true end
+        end
+        return false
+    end
+
+    local function _mkCosmetic(nm, ctype, opts)
+        if not nm or nm == "None" or nm == "" or nm == _noneCosmetic then return nil end
+        local _base = _cosLib and _cosLib.Cosmetics and _cosLib.Cosmetics[nm]
+        local _d = {}
+        if _base then
+            for k, v in pairs(_base) do _d[k] = v end
+        end
+        _d.Name = nm
+        _d.Type = _d.Type or ctype
+        if opts then
+            if opts.inverted ~= nil then _d.Inverted = opts.inverted or nil end
+            if opts.favoritesOnly ~= nil then _d.OnlyUseFavorites = opts.favoritesOnly or nil end
+        end
+        return _d
+    end
+
+    local function _stripForSave()
+        if _pendingConfigState then
+            return _pendingConfigState
+        end
+        local _out = {}
+        for wn, cos in pairs(_eq) do
+            if type(cos) == "table" then
+                _out[wn] = {}
+                for ct, cd in pairs(cos) do
+                    if type(cd) == "table" and cd.Name then
+                        _out[wn][ct] = {
+                            Name = cd.Name,
+                            Inverted = cd.Inverted and true or nil,
+                            OnlyUseFavorites = cd.OnlyUseFavorites and true or nil,
+                        }
+                    end
+                end
+                if not next(_out[wn]) then _out[wn] = nil end
+            end
+        end
+        local _favOut = {}
+        for wn, fv in pairs(_favs) do
+            if type(fv) == "table" then
+                _favOut[wn] = {}
+                for nm, v in pairs(fv) do
+                    if v then _favOut[wn][nm] = true end
+                end
+                if not next(_favOut[wn]) then _favOut[wn] = nil end
+            end
+        end
+        return { equipped = _out, favorites = _favOut }
+    end
+
+    local function _buildFullInv()
+        if _cachedInv then return _cachedInv end
+        local _allItems = {}
+        if _itmLib and rawget(_itmLib, "Items") then
+            for k in next, rawget(_itmLib, "Items"), nil do
+                _allItems[k] = true
+            end
+        end
+        local _inv = {}
+        if _cosLib and rawget(_cosLib, "Cosmetics") then
+            for k, v in next, rawget(_cosLib, "Cosmetics"), nil do
+                local ct = rawget(v, "Type")
+                if ct == "Skin" or ct == "Finisher" or ct == "Emote" or ct == "Dance" then
+                    _inv[k] = true
+                elseif ct == "Wrap" or ct == "Charm" then
+                    _inv[k] = _allItems
+                end
+            end
+        end
+        _cachedInv = _inv
+        return _inv
+    end
+
+    local function _getOriginalData(key)
+        if _dataRestore and _dataRestore.Inner then
+            return rawget(_dataRestore.Inner, key)
+        end
+        local cd = _datCtrl and rawget(_datCtrl, "CurrentData")
+        local d = cd and rawget(cd, "Data")
+        return d and rawget(d, key)
+    end
+
+    local function _getSpoofedField(key)
+        if not ua.enabled then return nil end
+        if key == "CosmeticInventory" then
+            return _buildFullInv()
+        elseif key == "FavoritedCosmetics" then
+            local orig = _getOriginalData("FavoritedCosmetics")
+            local res = orig and table.clone(orig) or {}
+            for wep, fv in pairs(_favs) do
+                if type(fv) == "table" then
+                    res[wep] = res[wep] and table.clone(res[wep]) or {}
+                    for nm, isFav in pairs(fv) do
+                        res[wep][nm] = isFav
+                    end
+                end
+            end
+            return res
+        end
+        return nil
+    end
+
+    local function _triggerDataChanged(key)
+        local curData = (_dataRestore and _dataRestore.Current) or (_datCtrl and rawget(_datCtrl, "CurrentData"))
+        if not curData then return end
+        local evs = rawget(curData, "_value_changed_events")
+        local ev = evs and rawget(evs, key)
+        if ev ~= nil then
+            local mt = getmetatable(ev)
+            local idx = mt and rawget(mt, "__index")
+            local fire = type(idx) == "table" and rawget(idx, "Fire")
+            if fire then
+                coroutine.wrap(fire)(ev)
+            end
+        end
+    end
+
+    local function _callMethod(obj, methodName)
+        if not obj then return end
+        local mt = getmetatable(obj)
+        local idx = mt and rawget(mt, "__index")
+        local fn = type(idx) == "table" and rawget(idx, methodName) or rawget(obj, methodName)
+        if type(fn) == "function" then
+            coroutine.wrap(fn)(obj)
+        end
+    end
+
+    local function _cosmeticsSelectionScene()
+        task.spawn(function()
+            local oldId = _getid()
+            _setid(2)
+            pcall(function()
+                local cosUI = _equipment and _equipment.Interface and _equipment.Interface.Customize and _equipment.Interface.Customize.Cosmetics
+                _callMethod(cosUI, "OnStateChanged")
+            end)
+            _restoreId(oldId)
+        end)
+    end
+
+    local function _equipmentScene()
+        task.spawn(function()
+            local oldId = _getid()
+            _setid(2)
+            pcall(function()
+                local cosUI = _equipment and _equipment.Interface and _equipment.Interface.Customize and _equipment.Interface.Customize.Cosmetics
+                local fltMod = _equipment and rawget(_equipment, "FloatingModel")
+                local btns = _lobby and rawget(_lobby, "Buttons")
+                _callMethod(cosUI, "_BulkUpdateEquipped")
+                _callMethod(btns, "_UpdateButtonInformation")
+                _callMethod(fltMod, "_GenerateViewModel")
+            end)
+            _restoreId(oldId)
+        end)
+    end
+
+    local function _buildPatchedWeaponData(origWep, wn)
+        if not origWep or not ua.enabled then return origWep end
+        local sel = _eq[wn]
+        if not sel then return origWep end
+        local m = table.clone(origWep)
+        m.Name = wn
+        for ct in pairs(_itemCosSet) do
+            local cd = sel[ct]
+            if cd ~= nil then
+                if cd.Name == _noneCosmetic or cd.Name == "None" then
+                    m[ct] = nil
+                elseif ct == "Wrap" then
+                    m.Wrap = { Name = cd.Name, Inverted = cd.Inverted or nil, OnlyUseFavorites = cd.OnlyUseFavorites or nil }
+                else
+                    m[ct] = { Name = cd.Name, OnlyUseFavorites = cd.OnlyUseFavorites or nil }
+                end
+            end
+        end
+        m.Level = rawget(origWep, "Level")
+        m.Prestige = rawget(origWep, "Prestige")
+        m.XP = rawget(origWep, "XP")
+        return m
+    end
+
+    local function _applyVmCosmetics(wn, dataTbl, encFn, includeName)
+        if not ua.enabled then return dataTbl end
+        local sel = _eq[wn]
+        if not sel or not dataTbl then return dataTbl end
+        encFn = encFn or function(x) return x end
+        if includeName and sel.Skin and sel.Skin.Name then
+            if sel.Skin.Name == _noneCosmetic then
+                dataTbl[encFn("Name")] = wn
+                dataTbl[encFn("Skin")] = nil
+            else
+                dataTbl[encFn("Name")] = sel.Skin.Name
+                dataTbl[encFn("Skin")] = { Name = sel.Skin.Name }
+            end
+        elseif sel.Skin and sel.Skin.Name then
+            if sel.Skin.Name == _noneCosmetic then
+                dataTbl[encFn("Skin")] = nil
+            else
+                dataTbl[encFn("Skin")] = { Name = sel.Skin.Name }
+            end
+        end
+        if sel.Wrap and sel.Wrap.Name then
+            if sel.Wrap.Name == _noneCosmetic then
+                dataTbl[encFn("Wrap")] = nil
+            else
+                dataTbl[encFn("Wrap")] = { Name = sel.Wrap.Name, Inverted = sel.Wrap.Inverted == true }
+            end
+        end
+        if sel.Charm and sel.Charm.Name then
+            if sel.Charm.Name == _noneCosmetic then
+                dataTbl[encFn("Charm")] = nil
+            else
+                dataTbl[encFn("Charm")] = { Name = sel.Charm.Name }
+            end
+        end
+        return dataTbl
+    end
+
+    local function _getLocalFighter()
+        if not _fightCtrl then return nil end
+        local ptf = rawget(_fightCtrl, "_player_to_fighter")
+        if ptf and ptf[_lp] then return ptf[_lp] end
+        local ok, f = pcall(_fightCtrl.GetFighter, _fightCtrl, _lp)
+        return ok and f or nil
+    end
+
+    local function _reloadViewModel(wn)
+        pcall(function()
+            local f = _getLocalFighter()
+            if not f or not rawget(f, "Items") or not _clientItem or not _clientViewModel then return end
+            for _, itm in pairs(rawget(f, "Items")) do
+                if rawget(itm, "Name") == wn then
+                    local vm = rawget(itm, "ViewModel")
+                    local data = vm and rawget(vm, "Data")
+                    if vm and data then
+                        if ua.enabled and _eq[wn] and not _vmRestoreDatas[wn] then
+                            _vmRestoreDatas[wn] = table.clone(data)
+                        end
+                        local restoreData = _vmRestoreDatas[wn]
+                        coroutine.wrap(function()
+                            local oldId = _getid()
+                            _setid(2)
+                            coroutine.wrap(rawget(_clientViewModel, "Destroy"))(vm)
+                            _restoreId(oldId)
+                        end)()
+                        local newData
+                        if ua.enabled and _eq[wn] then
+                            newData = _applyVmCosmetics(wn, table.clone(restoreData or data), nil, true)
+                        else
+                            newData = restoreData and table.clone(restoreData) or data
+                        end
+                        local payload = _encTable({ Data = _encTable(newData) })
+                        local newVm = coroutine.wrap(function()
+                            local oldId = _getid()
+                            _setid(2)
+                            local created = coroutine.wrap(rawget(_clientItem, "_CreateViewModel"))(itm, payload)
+                            _restoreId(oldId)
+                            return created
+                        end)()
+                        if newVm then
+                            rawset(itm, "ViewModel", newVm)
+                            local fMt = getmetatable(f)
+                            local getArms = fMt and rawget(fMt, "__index") and rawget(rawget(fMt, "__index"), "GetArmsData")
+                            if type(getArms) == "function" then
+                                local armsData = table.pack(coroutine.wrap(getArms)(f))
+                                coroutine.wrap(function()
+                                    local oldId = _getid()
+                                    _setid(2)
+                                    coroutine.wrap(rawget(_clientViewModel, "SetArmsData"))(newVm, unpack(armsData, 1, armsData.n))
+                                    coroutine.wrap(rawget(_clientViewModel, "Equip"))(newVm, true)
+                                    _restoreId(oldId)
+                                end)()
+                            end
+                            local eqSpring = rawget(newVm, "_equip_spring")
+                            if eqSpring then
+                                rawset(eqSpring, "_position0", 0)
+                                rawset(eqSpring, "_velocity0", 0)
+                            end
+                        end
+                    end
+                end
+            end
+        end)
+    end
+
+    local function _refreshWeaponCosmetics(wn)
+        _triggerDataChanged("WeaponInventory")
+        _triggerDataChanged("WeaponData")
+        _equipmentScene()
+        if wn then _reloadViewModel(wn) end
+    end
+
+    local _uaRefreshQueued = false
+    local _uaPendingExtra = {}
+    local _uaDirtyWhenClosed = false
+    local function _refreshAllUnlockAll(extraWeapons)
+        if not _uaInitialized then return end
+        if type(extraWeapons) == "table" then
+            for wn in pairs(extraWeapons) do
+                _uaPendingExtra[wn] = true
+            end
+        end
+        if _uaRefreshQueued then return end
+        _uaRefreshQueued = true
+        task.defer(function()
+            _uaRefreshQueued = false
+            if not _uaInitialized then return end
+            local batchExtra = _uaPendingExtra
+            _uaPendingExtra = {}
+            local eqOpen = _equipment and rawget(_equipment, "IsOpen") == true
+            if eqOpen then
+                _uaDirtyWhenClosed = false
+                if type(_equipment.IsCustomizing) == "function" then
+                    local okC, isCust = pcall(_equipment.IsCustomizing, _equipment)
+                    if okC and isCust then
+                        _cosmeticsSelectionScene()
+                    end
+                end
+                _equipmentScene()
+            else
+                _uaDirtyWhenClosed = true
+            end
+            local f = _getLocalFighter()
+            local items = f and rawget(f, "Items")
+            if type(items) == "table" then
+                local seen = {}
+                for _, itm in pairs(items) do
+                    local wn = rawget(itm, "Name")
+                    if wn and not seen[wn] and (batchExtra[wn] or _eq[wn] or _vmRestoreDatas[wn]) then
+                        seen[wn] = true
+                        _reloadViewModel(wn)
+                    end
+                end
+            end
+        end)
+    end
+
+    local function _pushItemChoiceFromUI()
+        if not ua.enabled or not _equipment then return end
+        local eqState = rawget(_equipment, "EquipmentState")
+        if not eqState then return end
+        local wn = rawget(eqState, "SelectedWeapon")
+        local ct = rawget(eqState, "CustomizingType")
+        local cn = rawget(eqState, "SelectedCosmetic")
+        if not wn or not ct or not _itemCosSet[ct] then return end
+        _eq[wn] = _eq[wn] or {}
+        if not cn or cn == "None" or cn == "" or cn == _noneCosmetic then
+            _eq[wn][ct] = nil
+            if not next(_eq[wn]) then _eq[wn] = nil end
+        else
+            local cloned = _mkCosmetic(cn, ct, {
+                inverted = (ct == "Wrap") and (_isInvertedState == true) or nil,
+                favoritesOnly = _eq[wn][ct] and _eq[wn][ct].OnlyUseFavorites,
+            })
+            if cloned then _eq[wn][ct] = cloned end
+        end
+        _refreshWeaponCosmetics(wn)
+    end
+
+    local function _applyDecodedState(val)
+        if type(val) ~= "table" then return end
+        if not (_uaInitialized and _cosLib) then
+            _pendingConfigState = val
+            return
+        end
+        _pendingConfigState = nil
+        local touched = {}
+        for wn in pairs(_eq) do touched[wn] = true end
+        local newFavs = {}
+        if type(val.favorites) == "table" then
+            for wn, fv in pairs(val.favorites) do
+                if type(wn) == "string" and type(fv) == "table" then
+                    newFavs[wn] = {}
+                    for nm, isFav in pairs(fv) do
+                        if isFav then newFavs[wn][nm] = true end
+                    end
+                    if not next(newFavs[wn]) then newFavs[wn] = nil end
+                end
+            end
+        end
+        local newEq = {}
+        if type(val.equipped) == "table" then
+            for wn, cos in pairs(val.equipped) do
+                if type(wn) == "string" and type(cos) == "table" then
+                    newEq[wn] = {}
+                    for ct, sd in pairs(cos) do
+                        if type(ct) == "string" and type(sd) == "table" and sd.Name then
+                            local cloned = _mkCosmetic(sd.Name, ct, {
+                                inverted = sd.Inverted,
+                                favoritesOnly = sd.OnlyUseFavorites,
+                            })
+                            if cloned then
+                                newEq[wn][ct] = cloned
+                                touched[wn] = true
+                            end
+                        end
+                    end
+                    if not next(newEq[wn]) then newEq[wn] = nil end
+                end
+            end
+        end
+        _favs = newFavs
+        _eq = newEq
+        ua.favs = _favs
+        ua.eq = _eq
+        if ua.enabled then
+            _refreshAllUnlockAll(touched)
+        end
+    end
+
+    -- Expose active instance callbacks so already-installed module hooks always target latest script run
+    ua.getOriginalData = _getOriginalData
+    ua.getSpoofedField = _getSpoofedField
+    ua.buildPatchedWeaponData = _buildPatchedWeaponData
+    ua.applyVmCosmetics = _applyVmCosmetics
+    ua.mkCosmetic = _mkCosmetic
+    ua.isCosType = _isCosType
+    ua.encKey = _encKey
+    ua.refreshWeaponCosmetics = _refreshWeaponCosmetics
+    ua.pushFromUI = _pushItemChoiceFromUI
+    ua.triggerDataChanged = _triggerDataChanged
+    ua.getLocalFighter = _getLocalFighter
+    ua.setInverted = function(v) _isInvertedState = (v == true); ua.isInvertedState = _isInvertedState end
+    ua.getInverted = function() return _isInvertedState end
+    ua.toggleFavFromUI = function(wn, ct, cn)
+        if not ua.enabled then return end
+        if wn and ct and _itemCosSet[ct] and cn then
+            _favs[wn] = _favs[wn] or {}
+            _favs[wn][cn] = not _favs[wn][cn] or nil
+            _triggerDataChanged("FavoritedCosmetics")
+        end
+    end
+    ua.setBuildingWep = function(w) _buildingWep = w end
+    ua.getBuildingWep = function() return _buildingWep end
+
+    local function _registerNamecallHook()
+        if _ncHookedThisRun or not hookmetamethod then return end
+        local _remotes   = _rs:FindFirstChild("Remotes")
+        local _dataRem   = _remotes and _remotes:FindFirstChild("Data")
+        local _equipRem  = _dataRem and _dataRem:FindFirstChild("EquipCosmetic")
+        local _favRem    = _dataRem and _dataRem:FindFirstChild("FavoriteCosmetic")
+        local _repRem    = _remotes and _remotes:FindFirstChild("Replication")
+        local _fightRem  = _repRem and _repRem:FindFirstChild("Fighter")
+        local _useItmRem = _fightRem and _fightRem:FindFirstChild("UseItem")
+
+        if _equipRem and getgenv().KETY_HookNamecall then
+            _ncHookedThisRun = true
+            getgenv().KETY_HookNamecall({"FireServer"}, function(_onc) return function(self, ...)
+                if not ua.enabled then
+                    return _onc(self, ...)
+                end
+                if _useItmRem and self == _useItmRem then
+                    local _f = _getLocalFighter()
+                    local _eqItm = _f and rawget(_f, "EquippedItem")
+                    if _eqItm and _eqItm.Name then
+                        _lastWep = _eqItm.Name
+                        ua.lastWep = _lastWep
+                    end
+                    return _onc(self, ...)
+                end
+                if self ~= _equipRem and self ~= _favRem then
+                    return _onc(self, ...)
+                end
+                local _a = {...}
+
+                if self == _equipRem then
+                    local _wn   = _a[1]
+                    local _ct   = _a[2]
+                    local _cn   = _a[3]
+                    local _opts = _a[4] or {}
+                    _eq[_wn] = _eq[_wn] or {}
+                    if not _cn or _cn == "None" or _cn == "" or _cn == _noneCosmetic then
+                        _eq[_wn][_ct] = nil
+                        if not next(_eq[_wn]) then _eq[_wn] = nil end
+                    else
+                        local _cloned = _mkCosmetic(_cn, _ct, {
+                            inverted = _opts.IsInverted,
+                            favoritesOnly = _opts.OnlyUseFavorites,
+                        })
+                        if _cloned then _eq[_wn][_ct] = _cloned end
+                    end
+                    task.defer(function()
+                        _restoreId(8)
+                        _refreshWeaponCosmetics(_wn)
+                    end)
+                    return
+                end
+
+                if self == _favRem then
+                    local _cos = _cosLib and _cosLib.Cosmetics and _cosLib.Cosmetics[_a[2]]
+                    if _cos then
+                        _favs[_a[1]] = _favs[_a[1]] or {}
+                        _favs[_a[1]][_a[2]] = _a[3] or nil
+                        task.defer(function()
+                            _restoreId(8)
+                            _triggerDataChanged("FavoritedCosmetics")
+                        end)
+                    end
+                    return
+                end
+
+                return _onc(self, ...)
+            end end)
+        end
+    end
+
+    local function _initUnlockAll(onReady)
+        if _uaInitialized then
+            _registerNamecallHook()
+            if _pendingConfigState then
+                _applyDecodedState(_pendingConfigState)
+            end
+            if onReady then onReady() end
+            return
+        end
+        if _uaInitializing then return end
+        _uaInitializing = true
+
+        task.spawn(function()
+            local _pscripts = _lp and (_lp:FindFirstChild("PlayerScripts") or _lp:WaitForChild("PlayerScripts", 5))
+            local _ctrl = _pscripts and (_pscripts:FindFirstChild("Controllers") or _pscripts:WaitForChild("Controllers", 5))
+            local _pmods = _pscripts and (_pscripts:FindFirstChild("Modules") or _pscripts:WaitForChild("Modules", 5))
+            local _mods = _rs and (_rs:FindFirstChild("Modules") or _rs:WaitForChild("Modules", 5))
+
+            pcall(function() if _mods then local m = _mods:FindFirstChild("EnumLibrary") or _mods:WaitForChild("EnumLibrary", 3); if m then _enumLib = _uaRequire(m) end end end)
+            if _enumLib then pcall(function() _enumLib:WaitForEnumBuilder() end) end
+            _toEnumTbl = _enumLib and rawget(_enumLib, "_to_enum")
+
+            pcall(function() if _mods then local m = _mods:FindFirstChild("CosmeticLibrary") or _mods:WaitForChild("CosmeticLibrary", 3); if m then _cosLib = _uaRequire(m) end end end)
+            pcall(function() if _mods then local m = _mods:FindFirstChild("ItemLibrary") or _mods:WaitForChild("ItemLibrary", 3); if m then _itmLib = _uaRequire(m) end end end)
+            pcall(function() if _mods then local m = _mods:FindFirstChild("PlayerDataUtility") or _mods:WaitForChild("PlayerDataUtility", 3); if m then _datUtil = _uaRequire(m) end end end)
+            pcall(function() if _ctrl then local m = _ctrl:FindFirstChild("PlayerDataController") or _ctrl:WaitForChild("PlayerDataController", 3); if m then _datCtrl = _uaRequire(m) end end end)
+            pcall(function() if _ctrl then _fightCtrl = FighterController or _uaRequire(_ctrl:FindFirstChild("FighterController") or _ctrl:WaitForChild("FighterController", 3)) end end)
+
+            local _uiFolder = _pmods and _pmods:FindFirstChild("UserInterface")
+            pcall(function() if _uiFolder then local m = _uiFolder:FindFirstChild("Equipment") or _uiFolder:WaitForChild("Equipment", 1.5); if m then _equipment = _uaRequire(m) end end end)
+            pcall(function() if _uiFolder then local m = _uiFolder:FindFirstChild("Lobby") or _uiFolder:WaitForChild("Lobby", 1.5); if m then _lobby = _uaRequire(m) end end end)
+            pcall(function() if _pmods then local m = _pmods:FindFirstChild("CosmeticSlot") or _pmods:WaitForChild("CosmeticSlot", 1.5); if m then _cosmeticSlot = _uaRequire(m) end end end)
+            pcall(function() if _pmods then local m = _pmods:FindFirstChild("CosmeticViewportFrame") or _pmods:WaitForChild("CosmeticViewportFrame", 1.5); if m then _cosmeticViewportFrame = _uaRequire(m) end end end)
+
+            local _crc = _pmods and _pmods:FindFirstChild("ClientReplicatedClasses")
+            pcall(function() if _crc then local m = _crc:FindFirstChild("ClientEntity") or _crc:WaitForChild("ClientEntity", 3); if m then _clientEntity = _uaRequire(m) end end end)
+            pcall(function() if _crc and _crc:FindFirstChild("ClientFighter") then local m = _crc.ClientFighter:FindFirstChild("ClientItem") or _crc.ClientFighter:WaitForChild("ClientItem", 3); if m then _clientItem = _uaRequire(m) end end end)
+            pcall(function() if _crc and _crc:FindFirstChild("ClientFighter") and _crc.ClientFighter:FindFirstChild("ClientItem") then local m = _crc.ClientFighter.ClientItem:FindFirstChild("ClientViewModel") or _crc.ClientFighter.ClientItem:WaitForChild("ClientViewModel", 3); if m then _clientViewModel = _uaRequire(m) end end end)
+
+            if _cosLib then
+                for _, fnName in ipairs({ "OwnsCosmeticNormally", "OwnsCosmeticUniversally", "OwnsCosmeticForWeapon", "OwnsCosmetic" }) do
+                    local orig = rawget(_cosLib, "_ALSL_Orig_" .. fnName) or _cosLib[fnName]
+                    if type(orig) == "function" then
+                        rawset(_cosLib, "_ALSL_Orig_" .. fnName, orig)
+                        _cosLib[fnName] = function(self, inv, nm, wep)
+                            local curUA = getgenv()._ALSL_UA
+                            if not (curUA and curUA.enabled) then
+                                return orig(self, inv, nm, wep)
+                            end
+                            if type(nm) == "string" and (nm:find("MISSING_") or nm == "Bubble Gun") then
+                                return orig(self, inv, nm, wep)
+                            end
+                            local c = _cosLib.Cosmetics and _cosLib.Cosmetics[nm]
+                            if c and curUA.isCosType(c) then return true end
+                            return orig(self, inv, nm, wep)
+                        end
+                    end
+                end
+            end
+
+            local function _hookCurrentData(curData)
+                if not curData then return end
+                if _dataRestore and _dataRestore.Current == curData then return end
+                local existingInner = rawget(curData, "_ALSL_OrigData")
+                local inner = existingInner or rawget(curData, "Data")
+                if not inner then return end
+                rawset(curData, "_ALSL_OrigData", inner)
+                _dataRestore = { Current = curData, Inner = inner }
+                local proxy = {}
+                for k, v in next, inner, nil do
+                    if k ~= "CosmeticInventory" and k ~= "FavoritedCosmetics" then
+                        rawset(proxy, k, v)
+                    end
+                end
+                rawset(curData, "Data", setmetatable(proxy, {
+                    __index = function(t, key)
+                        local curUA = getgenv()._ALSL_UA
+                        if curUA then
+                            local sp = curUA.getSpoofedField(key)
+                            if sp ~= nil then return sp end
+                        end
+                        local val = rawget(inner, key)
+                        if val ~= nil and key ~= "CosmeticInventory" and key ~= "FavoritedCosmetics" then
+                            rawset(t, key, val)
+                        end
+                        return val
+                    end,
+                    __newindex = function(t, key, val)
+                        rawset(inner, key, val)
+                        if key ~= "CosmeticInventory" and key ~= "FavoritedCosmetics" then
+                            rawset(t, key, val)
+                        end
+                    end,
+                }))
+            end
+
+            if _datCtrl then
+                if rawget(_datCtrl, "CurrentData") then
+                    _hookCurrentData(rawget(_datCtrl, "CurrentData"))
+                end
+                if rawget(_datCtrl, "PlayerDataAdded") then
+                    pcall(function()
+                        _conns[#_conns + 1] = rawget(_datCtrl, "PlayerDataAdded"):Connect(function()
+                            _hookCurrentData(rawget(_datCtrl, "CurrentData"))
+                        end)
+                    end)
+                end
+
+                local _origGet = rawget(_datCtrl, "_ALSL_Orig_Get") or _datCtrl.Get
+                if type(_origGet) == "function" then
+                    rawset(_datCtrl, "_ALSL_Orig_Get", _origGet)
+                    _datCtrl.Get = function(self, key)
+                        local curUA = getgenv()._ALSL_UA
+                        if curUA and curUA.enabled then
+                            local sp = curUA.getSpoofedField(key)
+                            if sp ~= nil then return sp end
+                        end
+                        return _origGet(self, key)
+                    end
+                end
+
+                pcall(function()
+                    local mt = getmetatable(_datCtrl)
+                    local idx = mt and rawget(mt, "__index")
+                    local gwd = idx and rawget(idx, "GetWeaponData")
+                    if type(gwd) == "function" and debug and debug.getconstants and debug.setconstant then
+                        for k, v in debug.getconstants(gwd) do
+                            if v == "GetWeaponData" then
+                                debug.setconstant(gwd, k, "GetWeaponData\0ohaio")
+                                break
+                            end
+                        end
+                        if _datUtil then
+                            rawset(_datUtil, "GetWeaponData\0ohaio", function(selfUtil, dataObj, wn)
+                                local curUA = getgenv()._ALSL_UA
+                                local origInv = curUA and curUA.getOriginalData("WeaponInventory")
+                                local origWep = nil
+                                if origInv then
+                                    for _, item in next, origInv, nil do
+                                        if rawget(item, "Name") == wn then
+                                            origWep = item
+                                            break
+                                        end
+                                    end
+                                end
+                                if not origWep and _datUtil.GetWeaponData then
+                                    pcall(function() origWep = _datUtil:GetWeaponData(dataObj, wn) end)
+                                end
+                                return curUA and curUA.buildPatchedWeaponData(origWep, wn) or origWep
+                            end)
+                        end
+                    end
+                end)
+
+                local _origGetWep = rawget(_datCtrl, "_ALSL_Orig_GetWeaponData") or _datCtrl.GetWeaponData
+                if type(_origGetWep) == "function" then
+                    rawset(_datCtrl, "_ALSL_Orig_GetWeaponData", _origGetWep)
+                    _datCtrl.GetWeaponData = function(self, wn)
+                        local d = _origGetWep(self, wn)
+                        local curUA = getgenv()._ALSL_UA
+                        return curUA and curUA.buildPatchedWeaponData(d, wn) or d
+                    end
+                end
+            end
+
+            -- ViewModelHook on ClientItem.new prototype
+            pcall(function()
+                if not _clientItem or rawget(_clientItem, "_ALSL_ProtoHooked") or not debug or not debug.getupvalues or not debug.getstack then return end
+                local newFn = rawget(_clientItem, "new")
+                if type(newFn) ~= "function" then return end
+                local upTbl, upKey, proto = nil, nil, nil
+                for _, uv in debug.getupvalues(newFn) do
+                    if type(uv) == "table" then
+                        for k, v in next, uv, nil do
+                            if type(v) == "table" and rawget(v, "CreateSpectatorSound") ~= nil then
+                                upTbl, upKey, proto = uv, k, v
+                                break
+                            end
+                        end
+                        if proto then break end
+                    end
+                end
+                if upTbl and upKey and proto then
+                    rawset(_clientItem, "_ALSL_ProtoHooked", true)
+                    upTbl[upKey] = {
+                        __index = function(_, k) return proto[k] end,
+                        __newindex = function(itemSelf, k, v)
+                            if k ~= "Info" then
+                                rawset(itemSelf, k, v)
+                                return
+                            end
+                            rawset(itemSelf, "Info", v)
+                            setmetatable(itemSelf, proto)
+                            pcall(function()
+                                local curUA = getgenv()._ALSL_UA
+                                if not (curUA and curUA.enabled) then return end
+                                local st = debug.getstack(2, 1)
+                                if type(st) ~= "table" then st = debug.getstack(2) end
+                                local arg1 = type(st) == "table" and (st[1] or st)
+                                local vmDataWrap = type(arg1) == "table" and rawget(arg1, "ViewModel")
+                                local cf = rawget(itemSelf, "ClientFighter")
+                                local plr = cf and rawget(cf, "Player")
+                                local wn = rawget(itemSelf, "Name")
+                                if plr == _lp and wn and vmDataWrap then
+                                    local dTbl = vmDataWrap[curUA.encKey("Data")]
+                                    if type(dTbl) == "table" and curUA.eq[wn] then
+                                        if not curUA.vmRestoreDatas[wn] then
+                                            curUA.vmRestoreDatas[wn] = table.clone(dTbl)
+                                        end
+                                        curUA.applyVmCosmetics(wn, dTbl, curUA.encKey, true)
+                                    end
+                                end
+                            end)
+                        end,
+                    }
+                end
+            end)
+
+            -- Hook ClientItem._CreateViewModel
+            if _clientItem and rawget(_clientItem, "_CreateViewModel") then
+                local _origCreateVM = rawget(_clientItem, "_ALSL_OrigCreateVM") or rawget(_clientItem, "_CreateViewModel")
+                rawset(_clientItem, "_ALSL_OrigCreateVM", _origCreateVM)
+                rawset(_clientItem, "_CreateViewModel", function(self, vmRef)
+                    local curUA = getgenv()._ALSL_UA
+                    local wn = self and rawget(self, "Name")
+                    local wp = self and self.ClientFighter and self.ClientFighter.Player
+                    if curUA then
+                        curUA.setBuildingWep((wp == _lp) and wn or nil)
+                        if curUA.enabled and wp == _lp and wn and curUA.eq[wn] and type(vmRef) == "table" then
+                            pcall(function()
+                                local dk = curUA.encKey("Data")
+                                local dTbl = vmRef[dk] or vmRef.Data
+                                local useEnc = vmRef[dk] ~= nil
+                                if type(dTbl) == "table" then
+                                    if not curUA.vmRestoreDatas[wn] then
+                                        curUA.vmRestoreDatas[wn] = table.clone(dTbl)
+                                    end
+                                    curUA.applyVmCosmetics(wn, dTbl, useEnc and curUA.encKey or nil, true)
+                                end
+                            end)
+                        end
+                    end
+                    local res = _origCreateVM(self, vmRef)
+                    if curUA then curUA.setBuildingWep(nil) end
+                    return res
+                end)
+            end
+
+            -- Fallback hook on ClientViewModel.new
+            if _clientViewModel and _clientViewModel.new then
+                local _origVmNew = rawget(_clientViewModel, "_ALSL_OrigVmNew") or _clientViewModel.new
+                rawset(_clientViewModel, "_ALSL_OrigVmNew", _origVmNew)
+                _clientViewModel.new = function(repData, cliItm)
+                    local curUA = getgenv()._ALSL_UA
+                    if curUA and curUA.enabled then
+                        pcall(function()
+                            local wp = cliItm and cliItm.ClientFighter and cliItm.ClientFighter.Player
+                            local wn = curUA.getBuildingWep() or (cliItm and cliItm.Name)
+                            if wp == _lp and wn and curUA.eq[wn] and type(repData) == "table" then
+                                local dk = curUA.encKey("Data")
+                                repData[dk] = repData[dk] or {}
+                                curUA.applyVmCosmetics(wn, repData[dk], curUA.encKey, false)
+                            end
+                        end)
+                    end
+                    return _origVmNew(repData, cliItm)
+                end
+            end
+
+            -- InvertedState hook on Equipment.EquipmentState
+            pcall(function()
+                local eqState = _equipment and rawget(_equipment, "EquipmentState")
+                if eqState and not rawget(eqState, "_ALSL_Hooked") then
+                    local mt = getmetatable(eqState)
+                    local idx = mt and rawget(mt, "__index")
+                    if mt and idx then
+                        rawset(eqState, "_ALSL_Hooked", true)
+                        rawset(eqState, "CosmeticInverted", nil)
+                        setmetatable(eqState, {
+                            __index = function(_, k)
+                                local curUA = getgenv()._ALSL_UA
+                                if k == "CosmeticInverted" and curUA and curUA.enabled then
+                                    local wn = rawget(eqState, "SelectedWeapon")
+                                    if wn then
+                                        local inv = curUA.eq[wn] and curUA.eq[wn].Wrap and curUA.eq[wn].Wrap.Inverted == true or false
+                                        curUA.setInverted(inv)
+                                        return inv
+                                    end
+                                end
+                                return rawget(idx, k)
+                            end,
+                            __newindex = function(t, k, v)
+                                local curUA = getgenv()._ALSL_UA
+                                if k ~= "CosmeticInverted" or v == nil then
+                                    rawset(t, k, v)
+                                    return
+                                end
+                                if curUA and curUA.enabled then
+                                    curUA.setInverted(v == true)
+                                    curUA.pushFromUI()
+                                else
+                                    rawset(t, k, v)
+                                end
+                            end,
+                        })
+                    end
+                end
+            end)
+
+            -- SlotBinder hook on CosmeticSlot.new upvalue 1
+            pcall(function()
+                if not _cosmeticSlot or rawget(_cosmeticSlot, "_ALSL_SlotHooked") or not debug or not debug.getupvalue or not debug.setupvalue or not debug.info then return end
+                local newFn = rawget(_cosmeticSlot, "new")
+                if type(newFn) ~= "function" then return end
+                local proto = debug.getupvalue(newFn, 1)
+                if type(proto) ~= "table" then return end
+                rawset(_cosmeticSlot, "_ALSL_SlotHooked", true)
+                debug.setupvalue(newFn, 1, {
+                    __index = function(slotSelf, k)
+                        if k ~= "Frame" then
+                            return rawget(proto, k)
+                        end
+                        local curUA = getgenv()._ALSL_UA
+                        if curUA and curUA.enabled then
+                            local src, callerFn = debug.info(2, "sf")
+                            if src ~= nil and callerFn ~= nil and src:match("Cosmetics$") ~= nil then
+                                local uvs = debug.getupvalues(callerFn)
+                                if type(uvs) == "table" and type(uvs[9]) == "boolean" then
+                                    debug.setupvalue(callerFn, 9, false)
+                                end
+                            end
+                        end
+                        return rawget(slotSelf, "Frame\0rahh")
+                    end,
+                    __newindex = function(slotSelf, k, v)
+                        if k ~= "Frame" then
+                            rawset(slotSelf, k, v)
+                            return
+                        end
+                        local src = debug.info(3, "s")
+                        if src ~= nil and src:match("Cosmetics$") ~= nil and not rawget(slotSelf, "IsLocked") then
+                            local btn = typeof(v) == "Instance" and v:FindFirstChild("Button")
+                            if btn and btn:IsA("GuiButton") then
+                                btn.MouseButton1Click:Connect(function()
+                                    local curUA = getgenv()._ALSL_UA
+                                    if curUA and curUA.enabled then
+                                        curUA.pushFromUI()
+                                    end
+                                end)
+                            end
+                        end
+                        rawset(slotSelf, "Frame\0rahh", v)
+                    end,
+                })
+            end)
+
+            -- Favorited button hook
+            pcall(function()
+                local opts = _equipment and _equipment.Interface and _equipment.Interface.Customize and _equipment.Interface.Customize.Options
+                local container = opts and rawget(opts, "Container")
+                if container then
+                    task.spawn(function()
+                        local favFrame = container:WaitForChild("Favorited", 15)
+                        local favBtn = favFrame and favFrame:WaitForChild("Container", 5) and favFrame.Container:WaitForChild("Button", 5)
+                        if favBtn and not favBtn:GetAttribute("_ALSL_FavHooked") then
+                            favBtn:SetAttribute("_ALSL_FavHooked", true)
+                            favBtn.MouseButton1Click:Connect(function()
+                                local curUA = getgenv()._ALSL_UA
+                                if not (curUA and curUA.enabled) then return end
+                                local eqState = _equipment and rawget(_equipment, "EquipmentState")
+                                local wn = eqState and rawget(eqState, "SelectedWeapon")
+                                local ct = eqState and rawget(eqState, "CustomizingType")
+                                local cn = eqState and rawget(eqState, "SelectedCosmetic")
+                                curUA.toggleFavFromUI(wn, ct, cn)
+                            end)
+                        end
+                    end)
+                end
+            end)
+
+            -- Namecall hook
+            _registerNamecallHook()
+
+            -- FinisherCloneCache & FinisherHook
+            pcall(function()
+                local _finFolder = _mods and _mods:FindFirstChild("Finishers")
+                if not (_clientEntity and _finFolder) then return end
+                local _repFromServer = rawget(_clientEntity, "ReplicateFromServer")
+                local _origPlayFinisher = rawget(_clientEntity, "_ALSL_OrigPlayFinisher") or rawget(_clientEntity, "_PlayFinisher")
+                if type(_repFromServer) ~= "function" or type(_origPlayFinisher) ~= "function" then return end
+                rawset(_clientEntity, "_ALSL_OrigPlayFinisher", _origPlayFinisher)
+
+                local _stripClasses = {
+                    LocalScript = true, Script = true, ModuleScript = true,
+                    BillboardGui = true, SurfaceGui = true, Beam = true,
+                    Trail = true, Fire = true, Sparkles = true,
+                    ForceField = true, Smoke = true, Light = true, IKControl = true,
+                }
+                local _r15Parts = {
+                    "HumanoidRootPart", "Humanoid", "Head", "UpperTorso", "LowerTorso",
+                    "LeftFoot", "LeftLowerLeg", "LeftUpperLeg", "RightFoot", "RightLowerLeg", "RightUpperLeg",
+                    "LeftHand", "LeftLowerArm", "LeftUpperArm", "RightHand", "RightLowerArm", "RightUpperArm",
+                }
+
+                local function _rawClone(model)
+                    if not model then return nil end
+                    local arch = model.Archivable
+                    model.Archivable = true
+                    local ok, c = pcall(model.Clone, model)
+                    model.Archivable = arch
+                    return ok and c or nil
+                end
+
+                local function _cleanClone(model)
+                    local c = _rawClone(model)
+                    if not c then return nil end
+                    for _, d in ipairs(c:GetDescendants()) do
+                        if _stripClasses[d.ClassName] then
+                            d:Destroy()
+                        elseif d:IsA("BasePart") then
+                            d.Anchored = false
+                            if d.Transparency < 1 then
+                                d.Transparency = 0
+                            end
+                        elseif d:IsA("ParticleEmitter") then
+                            d:Clear()
+                            d:Destroy()
+                        end
+                    end
+                    for _, tag in ipairs(_cs:GetTags(c)) do
+                        _cs:RemoveTag(c, tag)
+                    end
+                    return c
+                end
+
+                local _cloneByPlayer = {}
+                local function _hasAnyFinisherEquipped()
+                    local curUA = getgenv()._ALSL_UA
+                    if not curUA then return false end
+                    for _, slots in pairs(curUA.eq) do
+                        if type(slots) == "table" and slots.Finisher ~= nil then
+                            return true
+                        end
+                    end
+                    return false
+                end
+
+                local function _cachePlayerCharacter(plr, char)
+                    local curUA = getgenv()._ALSL_UA
+                    if not (curUA and curUA.enabled) then return end
+                    if not plr or plr == _lp or not char then return end
+                    if not _hasAnyFinisherEquipped() then return end
+                    if not (SpectateController and SpectateController.CurrentDuelSubject) then return end
+                    if not isEnemy(plr, true) then return end
+                    task.spawn(function()
+                        for _, pName in ipairs(_r15Parts) do
+                            if not char:WaitForChild(pName, 10) then return end
+                        end
+                        if plr.Character ~= char then return end
+                        if _cloneByPlayer[plr] then
+                            _cloneByPlayer[plr]:Destroy()
+                        end
+                        _cloneByPlayer[plr] = _cleanClone(char)
+                    end)
+                end
+
+                -- Equipment.Opened lazy refresh when changes happened while closed
+                if _equipment and rawget(_equipment, "Opened") then
+                    _conns[#_conns + 1] = rawget(_equipment, "Opened"):Connect(function()
+                        if _uaDirtyWhenClosed then
+                            _uaDirtyWhenClosed = false
+                            _equipmentScene()
+                        end
+                    end)
+                end
+
+                for _, plr in ipairs(_plrs:GetPlayers()) do
+                    if plr ~= _lp then
+                        _conns[#_conns + 1] = plr.CharacterAdded:Connect(function(ch) _cachePlayerCharacter(plr, ch) end)
+                        _conns[#_conns + 1] = plr.CharacterRemoving:Connect(function()
+                            if _cloneByPlayer[plr] then
+                                _cloneByPlayer[plr]:Destroy()
+                                _cloneByPlayer[plr] = nil
+                            end
+                        end)
+                    end
+                end
+                _conns[#_conns + 1] = _plrs.PlayerAdded:Connect(function(plr)
+                    if plr ~= _lp then
+                        _conns[#_conns + 1] = plr.CharacterAdded:Connect(function(ch) _cachePlayerCharacter(plr, ch) end)
+                        _conns[#_conns + 1] = plr.CharacterRemoving:Connect(function()
+                            if _cloneByPlayer[plr] then
+                                _cloneByPlayer[plr]:Destroy()
+                                _cloneByPlayer[plr] = nil
+                            end
+                        end)
+                    end
+                end)
+                _conns[#_conns + 1] = _plrs.PlayerRemoving:Connect(function(plr)
+                    if _cloneByPlayer[plr] then
+                        _cloneByPlayer[plr]:Destroy()
+                        _cloneByPlayer[plr] = nil
+                    end
+                end)
+
+                local function _acquireClone(model)
+                    local plr = _plrs:GetPlayerFromCharacter(model)
+                    if plr and _cloneByPlayer[plr] then
+                        local c = _cloneByPlayer[plr]
+                        _cloneByPlayer[plr] = nil
+                        return c
+                    end
+                    return _cleanClone(model)
+                end
+
+                local function _hideVictim(m)
+                    for _, d in ipairs(m:GetDescendants()) do
+                        if d:IsA("BasePart") then
+                            d.Transparency = 1
+                        elseif d:IsA("Decal") then
+                            d:Destroy()
+                        elseif d:IsA("BillboardGui") then
+                            d.Enabled = false
+                        end
+                    end
+                end
+
+                local function _runFinisher(clone, origModel, finMod, arg4, arg5, arg6, entSelf)
+                    local hum = clone:FindFirstChildOfClass("Humanoid")
+                    local hrp = clone:FindFirstChild("HumanoidRootPart")
+                    if not hum or not hrp then clone:Destroy() return end
+                    hrp.AssemblyLinearVelocity = Vector3.zero
+                    hum.Health = 0
+                    local parts = {}
+                    for _, c in ipairs(clone:GetChildren()) do
+                        if c:IsA("BasePart") then
+                            c.CollisionGroup = "Players"
+                            table.insert(parts, c)
+                        end
+                    end
+                    for i = 1, #parts do
+                        for j = i + 1, #parts do
+                            local nc = Instance.new("NoCollisionConstraint")
+                            nc.Part0 = parts[i]
+                            nc.Part1 = parts[j]
+                            nc.Parent = parts[i]
+                        end
+                    end
+                    clone:PivotTo(origModel:GetPivot())
+                    clone.Parent = origModel.Parent
+                    coroutine.wrap(function()
+                        local oldId = _getid()
+                        _setid(2)
+                        local curFin = rawget(entSelf, "_current_finisher")
+                        if curFin ~= nil then
+                            coroutine.wrap(curFin.Destroy)(curFin)
+                        end
+                        local finObj = coroutine.wrap(rawget(finMod, "new"))(hum, arg4, arg5)
+                        rawset(entSelf, "_current_finisher", finObj)
+                        finObj:SetSerial(arg6)
+                        origModel.Destroying:Once(function()
+                            if clone.Parent ~= nil then clone:Destroy() end
+                        end)
+                        task.spawn(pcall, finObj.PlayServer, finObj)
+                        task.spawn(pcall, finObj.PlayClient, finObj)
+                        _restoreId(oldId)
+                    end)()
+                end
+
+                local _hookedFinisher = function(entSelf, arg3, arg4, arg5, arg6)
+                    local function _fallback()
+                        return coroutine.wrap(_origPlayFinisher)(entSelf, arg3, arg4, arg5, arg6)
+                    end
+                    local curUA = getgenv()._ALSL_UA
+                    if curUA and curUA.enabled and arg5 == _lp then
+                        local wn = curUA.lastWep
+                        local f = curUA.getLocalFighter()
+                        if f then
+                            local eqItm = rawget(f, "EquippedItem")
+                            if eqItm and rawget(eqItm, "Name") then
+                                wn = rawget(eqItm, "Name")
+                            end
+                        end
+                        local finData = wn and curUA.eq[wn] and curUA.eq[wn].Finisher
+                        local finName = finData and finData.Name
+                        if not finName or finName == _noneCosmetic then return _fallback() end
+                        local finScript = _finFolder:FindFirstChild(finName)
+                        if not finScript then return _fallback() end
+                        local model = rawget(entSelf, "Model")
+                        if not model then return _fallback() end
+                        local clone = _acquireClone(model)
+                        if not clone then return _fallback() end
+                        local ok, finMod = pcall(_uaRequire, finScript)
+                        if ok and type(finMod) == "table" then
+                            _hideVictim(model)
+                            _runFinisher(clone, model, finMod, arg4, arg5, arg6, entSelf)
+                            return
+                        else
+                            clone:Destroy()
+                        end
+                    end
+                    return _fallback()
+                end
+
+                if debug and debug.getconstants and debug.setconstant then
+                    for idx, cst in debug.getconstants(_repFromServer) do
+                        if cst == "_PlayFinisher" then
+                            debug.setconstant(_repFromServer, idx, "_PlayFinisher\0hello")
+                            break
+                        end
+                    end
+                end
+                rawset(_clientEntity, "_PlayFinisher\0hello", _hookedFinisher)
+                rawset(_clientEntity, "_PlayFinisher", _hookedFinisher)
+            end)
+
+            _uaInitialized = true
+            _uaInitializing = false
+
+            if _pendingConfigState then
+                _applyDecodedState(_pendingConfigState)
+            end
+            if ua.enabled then
+                _refreshAllUnlockAll()
+            end
+            if onReady then onReady() end
+        end)
+    end
+
+    local function setUnlockAllEnabled(v)
+        v = not not v
+        getgenv().UnlockAllEnabled = v
+        ua.enabled = v
+        if v then
+            _initUnlockAll(function()
+                if ua.enabled then
+                    _refreshAllUnlockAll()
+                end
+            end)
+        else
+            if _uaInitialized then
+                _refreshAllUnlockAll()
+            end
+        end
+    end
+
+    _setUnlockAllEnabled = setUnlockAllEnabled
+    _uaRefreshFn = _refreshAllUnlockAll
+
+    
+
+    _uaCleanup = function()
+        getgenv().UnlockAllEnabled = false
+        ua.enabled = false
+        if _uaInitialized then
+            _refreshAllUnlockAll()
+        end
+    end
+end)()
+
+
+local MiscSec = Window:CreateTabSection("Misc", true)
+local MiscTab = MiscSec:CreateTab({ Name = "Misc", Columns = 2 }, "MiscTab")
+
+local UnlockBox = MiscTab:CreateGroupbox({ Name = "Unlock All", Column = 1 }, "MISC_UnlockAll")
+UnlockBox:CreateToggle({ Name = "Enabled", CurrentValue = false, Style = 2, Callback = function(v) if _setUnlockAllEnabled then _setUnlockAllEnabled(v) end end }, "UA_Enabled")
+UnlockBox:CreateButton({ Name = "Refresh", Style = 2, Callback = function() if _uaRefreshFn then pcall(_uaRefreshFn) end end }, "UA_Refresh")
+
+local AutoWepBox = MiscTab:CreateGroupbox({ Name = "AutoWepon", Column = 2 }, "MISC_AutoWepon")
+local _awEnabled = false
+local _awSel = { Primary = "None", Secondary = "None", Melee = "None", Utility = "None" }
+local _awDD = {}
+local _awItemLib, _awFighterCtrl, _awDuelCtrl
+local _awRefreshWeapons, _awEnforce
+
+local function _awGetOwned(slotType)
+    local out = { "None" }
+    if not (_awItemLib and _awItemLib.Items) then return out end
+    for name, item in pairs(_awItemLib.Items) do
+        if type(item) == "table" and item.Slot == slotType then
+            table.insert(out, name)
+        end
+    end
+    table.sort(out, function(a, b)
+        if a == "None" then return true end
+        if b == "None" then return false end
+        return a < b
+    end)
+    return out
+end
+
+_awRefreshWeapons = function()
+    if not _awItemLib then
+        pcall(function()
+            local m = ReplicatedStorage:FindFirstChild("Modules")
+            local il = m and m:FindFirstChild("ItemLibrary")
+            if il then _awItemLib = require(il) end
+        end)
+    end
+    for slot, dd in pairs(_awDD) do
+        if dd and dd.Refresh then
+            pcall(dd.Refresh, dd, _awGetOwned(slot))
+        elseif dd and dd.Set then
+            pcall(dd.Set, dd, _awGetOwned(slot))
+        end
+    end
+end
+
+_awEnforce = function()
+    if not _awEnabled then return end
+    pcall(function()
+        local rem = ReplicatedStorage:FindFirstChild("Remotes")
+        local duelRem = rem and rem:FindFirstChild("Duel")
+        local eqRem = duelRem and duelRem:FindFirstChild("EquipItem")
+        if eqRem then
+            for slot, wep in pairs(_awSel) do
+                if wep and wep ~= "None" then
+                    eqRem:FireServer(slot, wep)
+                end
+            end
+        end
+    end)
+end
+
+task.delay(1.0, function()
+    _awRefreshWeapons()
+    if _awEnabled then _awEnforce() end
+end)
+
+lp.CharacterAdded:Connect(function()
+    if _awEnabled then
+        task.wait(1.5)
+        _awEnforce()
+    end
+end)
+
+AutoWepBox:CreateToggle({ Name = "Enabled", CurrentValue = false, Style = 2, Callback = function(v)
+    _awEnabled = v
+    if v then _awEnforce() end
+end }, "AW_Enabled")
+AutoWepBox:CreateDivider()
+_awDD.Primary = AutoWepBox:CreateLabel({ Name = "Primary" }, "AW_PriLbl"):AddDropdown({ Options = { "None" }, CurrentOption = { "None" }, Callback = function(opt)
+    _awSel.Primary = (type(opt) == "table" and opt[1]) or opt or "None"
+    if _awEnabled then _awEnforce() end
+end })
+_awDD.Secondary = AutoWepBox:CreateLabel({ Name = "Secondary" }, "AW_SecLbl"):AddDropdown({ Options = { "None" }, CurrentOption = { "None" }, Callback = function(opt)
+    _awSel.Secondary = (type(opt) == "table" and opt[1]) or opt or "None"
+    if _awEnabled then _awEnforce() end
+end })
+_awDD.Melee = AutoWepBox:CreateLabel({ Name = "Melee" }, "AW_MelLbl"):AddDropdown({ Options = { "None" }, CurrentOption = { "None" }, Callback = function(opt)
+    _awSel.Melee = (type(opt) == "table" and opt[1]) or opt or "None"
+    if _awEnabled then _awEnforce() end
+end })
+_awDD.Utility = AutoWepBox:CreateLabel({ Name = "Utility" }, "AW_UtiLbl"):AddDropdown({ Options = { "None" }, CurrentOption = { "None" }, Callback = function(opt)
+    _awSel.Utility = (type(opt) == "table" and opt[1]) or opt or "None"
+    if _awEnabled then _awEnforce() end
+end })
+AutoWepBox:CreateButton({ Name = "Refresh Weapons Data", Style = 2, Callback = function()
+    _awRefreshWeapons()
+end }, "AW_RefreshBtn")
+
+-- ==================== SETTING ====================
+local SetSec = Window:CreateTabSection("Setting", true)
+local SetTab = SetSec:CreateTab({ Name = "Setting", Columns = 2 }, "SettingTab")
+
+local MenuBox = SetTab:CreateGroupbox({ Name = "Menu", Column = 1 }, "SET_Menu")
+MenuBox:CreateKeybind({
+    Name = "Menu Keybind",
+    CurrentKeybind = Starlight.WindowKeybind,
+    IsMenuKey = true,
+    ChangedCallback = function(newKey)
+        Starlight.WindowKeybind = newKey
+    end,
+}, "CFG_MenuKey")
+MenuBox:CreateToggle({
+    Name = "KeyBindMenu",
+    CurrentValue = true,
+    Style = 2,
+    Callback = function(v)
+        Window:SetKeybindMenu(v)
+    end,
+}, "CFG_ShowKBMenu")
+MenuBox:CreateSlider({ Name = "Menu transparency", Range = { 0, 1 }, Increment = 0.05, CurrentValue = 0.12, Callback = function() end }, "CFG_KBTrans")
+MenuBox:CreateButton({ Name = "Unload UI", Style = 2, Callback = function() Starlight:Destroy() end }, "CFG_Unload")
+
+local CfgBox = SetTab:CreateGroupbox({ Name = "Configuration", Column = 2 }, "SET_Cfg")
+local cfgName = "default"
+CfgBox:CreateInput({
+    Name = "Config Name",
+    PlaceholderText = "default",
+    Callback = function(v) cfgName = tostring(v or "") end,
+}, "CFG_Name")
+local cfgLbl = CfgBox:CreateLabel({ Name = "Config List" }, "CFG_ListLbl")
+local selectedCfg = "default"
+local _cfgFolder = "KeittyHub_Configs"
+if type(isfolder) == "function" and type(makefolder) == "function" and not isfolder(_cfgFolder) then
+    pcall(makefolder, _cfgFolder)
+end
+local function _cfgPath(name)
+    return _cfgFolder .. "/" .. tostring(name or "default") .. ".json"
+end
+local function _cfgList()
+    local list = {}
+    if type(listfiles) == "function" and type(isfolder) == "function" and isfolder(_cfgFolder) then
+        local ok, files = pcall(listfiles, _cfgFolder)
+        if ok and type(files) == "table" then
+            for _, f in ipairs(files) do
+                local n = tostring(f):match("([^/\\]+)%.json$")
+                if n then table.insert(list, n) end
+            end
+        end
+    end
+    if #list == 0 then table.insert(list, "default") end
+    return list
+end
+local _cfgDropdown = cfgLbl:AddDropdown({
+    Options = _cfgList(),
+    CurrentOption = { "default" },
+    Callback = function(opt) selectedCfg = (type(opt) == "table" and opt[1]) or opt or "default" end,
+})
+local function _refreshCfgList()
+    if _cfgDropdown and _cfgDropdown.Refresh then pcall(_cfgDropdown.Refresh, _cfgDropdown, _cfgList()) end
+end
+local autoLbl
+CfgBox:CreateButton({ Name = "Create Config", Style = 1, Callback = function()
+    local target = (cfgName ~= "" and cfgName) or "default"
+    if type(writefile) == "function" then
+        pcall(writefile, _cfgPath(target), HttpService:JSONEncode({ AimLock = AimLockSettings, Silent = getgenv().SilentConfig, GunMods = getgenv().RageSettings }))
+        _refreshCfgList()
+    end
+end }, "CFG_Create")
+CfgBox:CreateButton({ Name = "Save Config", Style = 2, Callback = function()
+    local target = (cfgName ~= "" and cfgName) or selectedCfg or "default"
+    if type(writefile) == "function" then
+        pcall(writefile, _cfgPath(target), HttpService:JSONEncode({ AimLock = AimLockSettings, Silent = getgenv().SilentConfig, GunMods = getgenv().RageSettings }))
+        _refreshCfgList()
+    end
+end }, "CFG_Save")
+CfgBox:CreateButton({ Name = "Load Config", Style = 2, Callback = function()
+    local target = (cfgName ~= "" and cfgName) or selectedCfg or "default"
+    if type(isfile) == "function" and type(readfile) == "function" and isfile(_cfgPath(target)) then
+        local ok, raw = pcall(readfile, _cfgPath(target))
+        if ok and raw then
+            local ok2, data = pcall(HttpService.JSONDecode, HttpService, raw)
+            if ok2 and type(data) == "table" then
+                if type(data.AimLock) == "table" then for k, v in pairs(data.AimLock) do if type(v) ~= "table" then AimLockSettings[k] = v end end end
+                if type(data.Silent) == "table" then for k, v in pairs(data.Silent) do getgenv().SilentConfig[k] = v end end
+                if type(data.GunMods) == "table" then for k, v in pairs(data.GunMods) do getgenv().RageSettings[k] = v end end
+            end
+        end
+    end
+end }, "CFG_Load")
+CfgBox:CreateButton({ Name = "Delete Config", Style = 2, Callback = function()
+    local target = (cfgName ~= "" and cfgName) or selectedCfg or "default"
+    if type(delfile) == "function" and type(isfile) == "function" and isfile(_cfgPath(target)) then
+        pcall(delfile, _cfgPath(target))
+        _refreshCfgList()
+    end
+end }, "CFG_Delete")
+CfgBox:CreateButton({
+    Name = "Set as Autoload",
+    Style = 2,
+    Callback = function()
+        local target = (cfgName ~= "" and cfgName) or selectedCfg or "default"
+        if type(writefile) == "function" then pcall(writefile, _cfgFolder .. "/_autoload.txt", target) end
+        if autoLbl then autoLbl:Set({ Name = "Current Autoload: " .. target }) end
+    end,
+}, "CFG_SetAuto")
+CfgBox:CreateButton({
+    Name = "Remove Autoload",
+    Style = 2,
+    Callback = function()
+        if type(delfile) == "function" and type(isfile) == "function" and isfile(_cfgFolder .. "/_autoload.txt") then
+            pcall(delfile, _cfgFolder .. "/_autoload.txt")
+        end
+        if autoLbl then autoLbl:Set({ Name = "Current Autoload: None" }) end
+    end,
+}, "CFG_RemAuto")
+autoLbl = CfgBox:CreateLabel({ Name = "Current Autoload: None" }, "CFG_AutoLbl")
+
+getgenv()._KeittyHubSL_Cleanup = function()
+    if getgenv().SilentConfig then getgenv().SilentConfig.Enabled = false end
+    if getgenv().RageSettings then getgenv().RageSettings.Enabled = false end
+    if _gmRestoreWeaponStats then pcall(_gmRestoreWeaponStats) end
+    if _movCleanup then pcall(_movCleanup) end
+    if _uaCleanup then pcall(_uaCleanup) end
+    if espSettings then espSettings.MasterEnabled = false end
+    if teamEspSettings then teamEspSettings.Enabled = false end
+    if wallEspHighlightCache then for p in pairs(wallEspHighlightCache) do clearHighlight(p) end end
+    if _espConns then for _, c in ipairs(_espConns) do c:Disconnect() end end
+    if espScreenGui then espScreenGui:Destroy() end
+    if type(getgenv()._KETY_NCChains) == "table" then table.clear(getgenv()._KETY_NCChains) end
+    getgenv()._SilentNCHooked = false
+    pcall(function() RunService:UnbindFromRenderStep("AimLockLate") end)
+    if saConn then saConn:Disconnect() end
+    if fovConn then fovConn:Disconnect() end
+    if fovGui then fovGui:Destroy() end
+    if Starlight and Starlight.Destroy then Starlight:Destroy() end
+end
