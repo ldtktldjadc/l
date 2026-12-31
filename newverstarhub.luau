@@ -119,8 +119,10 @@ local AimLockSettings = {
     FovMode = "ScreenCenter",
     FovSize = 150,
     FovShape = "Circle",
-    FovStyle = "Smooth",
-    FovGlow = false,
+    FovStyle = "Static",
+    FovPulseSpeed = 6,
+    FovRainbowSpeed = 0.2,
+    FovRotateSpeed = 150,
     FovFilled = false,
     FovFillTransparency = 0.85,
     FovColor = Color3.fromRGB(190, 155, 255),
@@ -586,34 +588,6 @@ fovStrokeGradient.Parent = fovStroke
 local fovFillGradient = Instance.new("UIGradient")
 fovFillGradient.Parent = fovMainFrame
 
-local glowLayers = {}
-for _, cfg in ipairs({
-    { Thickness = 3,  Transparency = 0.50 },
-    { Thickness = 7,  Transparency = 0.70 },
-    { Thickness = 13, Transparency = 0.85 },
-    { Thickness = 20, Transparency = 0.94 },
-}) do
-    local gf = Instance.new("Frame")
-    gf.AnchorPoint = Vector2.new(0.5, 0.5)
-    gf.BackgroundTransparency = 1
-    gf.BorderSizePixel = 0
-    gf.Visible = false
-    gf.ZIndex = 4
-    gf.Parent = fovGui
-    local gc = Instance.new("UICorner")
-    gc.CornerRadius = UDim.new(1, 0)
-    gc.Parent = gf
-    local gs = Instance.new("UIStroke")
-    gs.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-    gs.Thickness = cfg.Thickness
-    gs.Transparency = cfg.Transparency
-    gs.Color = Color3.fromRGB(255, 255, 255)
-    gs.Parent = gf
-    local gg = Instance.new("UIGradient")
-    gg.Parent = gs
-    table.insert(glowLayers, { Frame = gf, Corner = gc, Stroke = gs, Gradient = gg, BaseTrans = cfg.Transparency })
-end
-
 local _fovWasVisible = false
 local _lastFovGrad, _lastFovC1, _lastFovC2, _cachedFovSeq = nil, nil, nil, nil
 local fovConn = RunService.RenderStepped:Connect(function()
@@ -621,7 +595,6 @@ local fovConn = RunService.RenderStepped:Connect(function()
         if _fovWasVisible then
             _fovWasVisible = false
             fovMainFrame.Visible = false
-            for _, g in ipairs(glowLayers) do g.Frame.Visible = false end
         end
         return
     end
@@ -631,23 +604,23 @@ local fovConn = RunService.RenderStepped:Connect(function()
     local center = getFovCenter(camera)
     local baseSize = AimLockSettings.FovSize or 150
     local currentRadius = baseSize
-    local style = AimLockSettings.FovStyle or "Smooth"
+    local style = AimLockSettings.FovStyle or "Static"
     local shape = AimLockSettings.FovShape or "Circle"
     local gradRot, shapeRot = 0, 0
     local col1, col2 = AimLockSettings.FovColor, AimLockSettings.FovColor2
-    if style == "Smooth" then
-        currentRadius = baseSize + math.sin(tick() * 2.5) * (baseSize * 0.025)
-        gradRot = (tick() * 50) % 360
-    elseif style == "Pulse" then
-        currentRadius = baseSize + math.sin(tick() * 6) * (baseSize * 0.08)
-        gradRot = (tick() * 100) % 360
+    if style == "Pulse" then
+        local pSpd = AimLockSettings.FovPulseSpeed or 6
+        currentRadius = baseSize + math.sin(tick() * pSpd) * (baseSize * 0.08)
+        gradRot = (tick() * pSpd * 16) % 360
     elseif style == "Rotate" then
-        gradRot = (tick() * 150) % 360
-        shapeRot = math.rad((tick() * 60) % 360)
+        local rSpd = AimLockSettings.FovRotateSpeed or 150
+        gradRot = (tick() * rSpd) % 360
+        shapeRot = math.rad((tick() * rSpd * 0.4) % 360)
     elseif style == "Rainbow" then
-        col1 = Color3.fromHSV((tick() * 0.2) % 1, 0.85, 1)
-        col2 = Color3.fromHSV(((tick() * 0.2) + 0.33) % 1, 0.85, 1)
-        gradRot = (tick() * 60) % 360
+        local rbSpd = AimLockSettings.FovRainbowSpeed or 0.2
+        col1 = Color3.fromHSV((tick() * rbSpd) % 1, 0.85, 1)
+        col2 = Color3.fromHSV(((tick() * rbSpd) + 0.33) % 1, 0.85, 1)
+        gradRot = (tick() * rbSpd * 300) % 360
     end
     local isGradient = AimLockSettings.FovGradient or (style == "Rainbow")
     if isGradient ~= _lastFovGrad or col1 ~= _lastFovC1 or col2 ~= _lastFovC2 then
@@ -694,27 +667,6 @@ local fovConn = RunService.RenderStepped:Connect(function()
     else
         fovMainFrame.BackgroundTransparency = 1
         fovFillGradient.Enabled = false
-    end
-    for _, g in ipairs(glowLayers) do
-        if AimLockSettings.FovGlow then
-            g.Frame.Visible = true
-            g.Frame.Size = UDim2.new(0, currentRadius * 2, 0, currentRadius * 2)
-            g.Frame.Position = UDim2.new(0, center.X, 0, center.Y)
-            g.Frame.Rotation = frameRot
-            g.Corner.CornerRadius = cornerRad
-            g.Stroke.Transparency = math.clamp(g.BaseTrans + trans * 0.3, 0, 1)
-            if isGradient then
-                g.Stroke.Color = Color3.fromRGB(255, 255, 255)
-                g.Gradient.Enabled = true
-                g.Gradient.Color = colorSeq
-                g.Gradient.Rotation = gradRot
-            else
-                g.Stroke.Color = col1
-                g.Gradient.Enabled = false
-            end
-        else
-            g.Frame.Visible = false
-        end
     end
 end)
 
@@ -1034,11 +986,34 @@ fovShapeLbl:AddDropdown({ Options = { "Circle", "Square" }, CurrentOption = { "C
     AimLockSettings.FovShape = (type(opt) == "table" and opt[1]) or opt or "Circle"
 end })
 local fovStyleLbl = FovBox:CreateLabel({ Name = "Style" }, "AL_StyleLbl")
-fovStyleLbl:AddDropdown({ Options = { "Smooth", "Static", "Pulse", "Rainbow", "Rotate" }, CurrentOption = { "Smooth" }, Callback = function(opt)
-    AimLockSettings.FovStyle = (type(opt) == "table" and opt[1]) or opt or "Smooth"
-end })
+local fovPulseSpdSl, fovRainbowSpdSl, fovRotateSpdSl
+local function syncFovStyleSliders()
+    local st = string.lower(tostring(AimLockSettings.FovStyle or "Static"))
+    if fovPulseSpdSl and fovPulseSpdSl.Instance then fovPulseSpdSl.Instance.Visible = (st == "pulse") end
+    if fovRainbowSpdSl and fovRainbowSpdSl.Instance then fovRainbowSpdSl.Instance.Visible = (st == "rainbow") end
+    if fovRotateSpdSl and fovRotateSpdSl.Instance then fovRotateSpdSl.Instance.Visible = (st == "rotate") end
+    task.defer(function()
+        local sl = fovPulseSpdSl or fovRainbowSpdSl or fovRotateSpdSl
+        local body = sl and sl.Instance and sl.Instance.Parent
+        local gb = body and body.Parent
+        local bl = body and body:FindFirstChildOfClass("UIListLayout")
+        if body and gb and bl then
+            local h = math.floor(bl.AbsoluteContentSize.Y)
+            body.Size = UDim2.new(1, -16, 0, h)
+            gb.Size = UDim2.new(1, -2, 0, h + 42)
+        end
+    end)
+end
+fovStyleLbl:AddDropdown({ Options = { "Static", "Pulse", "Rainbow", "Rotate" }, CurrentOption = { "Static" }, Callback = function(opt)
+    local picked = (type(opt) == "table" and opt[1]) or opt or "Static"
+    AimLockSettings.FovStyle = tostring(picked)
+    syncFovStyleSliders()
+end }, "AL_FovStyle")
+fovPulseSpdSl = FovBox:CreateSlider({ Name = "Pulse Speed", Range = { 0.5, 20 }, Increment = 0.5, CurrentValue = 6, Callback = function(v) AimLockSettings.FovPulseSpeed = v end }, "AL_PulseSpd")
+fovRainbowSpdSl = FovBox:CreateSlider({ Name = "Rainbow Speed", Range = { 0.05, 5 }, Increment = 0.05, CurrentValue = 0.2, Callback = function(v) AimLockSettings.FovRainbowSpeed = v end }, "AL_RainbowSpd")
+fovRotateSpdSl = FovBox:CreateSlider({ Name = "Rotate Speed", Range = { 10, 500 }, Increment = 5, CurrentValue = 150, Callback = function(v) AimLockSettings.FovRotateSpeed = v end }, "AL_RotateSpd")
+syncFovStyleSliders()
 FovBox:CreateToggle({ Name = "Filled", CurrentValue = false, Style = 2, Callback = function(v) AimLockSettings.FovFilled = v end }, "AL_FovFill")
-FovBox:CreateToggle({ Name = "Glow", CurrentValue = false, Style = 2, Callback = function(v) AimLockSettings.FovGlow = v end }, "AL_FovGlow")
 FovBox:CreateToggle({ Name = "Gradient", CurrentValue = false, Style = 2, Callback = function(v) AimLockSettings.FovGradient = v end }, "AL_FovGrad")
 FovBox:CreateSlider({ Name = "Thickness", Range = { 1, 10 }, Increment = 0.1, CurrentValue = 1.5, Callback = function(v) AimLockSettings.FovThickness = v end }, "AL_FovThick")
 FovBox:CreateSlider({ Name = "Transparency", Range = { 0, 1 }, Increment = 0.01, CurrentValue = 0, Callback = function(v) AimLockSettings.FovTransparency = v end }, "AL_FovTrans")
@@ -2263,7 +2238,270 @@ end)
 -- ==================== VISUALS ====================
 local VisSec = Window:CreateTabSection("Visuals", true)
 
--- 1. ESP
+-- 1. ESP & External ESP Preview (Right side of Main Window)
+local _updateEspPreview = function() end
+local _espPreviewFrame = nil
+local _espPreviewConns = {}
+do
+    local guiHost = Starlight and Starlight.Instance
+    local mainHost = (Window and Window.Instance) or (Starlight and Starlight.Window and Starlight.Window.Instance)
+    if guiHost or mainHost then
+        local pv = Instance.new("Frame")
+        pv.Name = "ESP_PreviewPanel"
+        pv.BackgroundColor3 = Color3.fromRGB(17, 18, 21)
+        pv.BorderSizePixel = 0
+        pv.Size = UDim2.fromOffset(210, 320)
+        pv.Visible = false
+        pv.ZIndex = 65
+        pv.Parent = guiHost or mainHost
+        _espPreviewFrame = pv
+
+        local function syncPreviewPos()
+            if not (pv and pv.Parent and mainHost and mainHost.Parent) then return end
+            if guiHost then
+                local cam = workspace.CurrentCamera
+                local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
+                local targetX = mainHost.AbsolutePosition.X + mainHost.AbsoluteSize.X + 10
+                if targetX + 210 > vp.X - 6 then
+                    targetX = math.max(6, mainHost.AbsolutePosition.X - 220)
+                end
+                local targetY = math.clamp(mainHost.AbsolutePosition.Y, 6, math.max(6, vp.Y - 326))
+                pv.Position = UDim2.fromOffset(targetX, targetY)
+            else
+                pv.Position = UDim2.new(1, 10, 0, 0)
+            end
+        end
+        if mainHost then
+            _espPreviewConns[#_espPreviewConns + 1] = mainHost:GetPropertyChangedSignal("AbsolutePosition"):Connect(syncPreviewPos)
+            _espPreviewConns[#_espPreviewConns + 1] = mainHost:GetPropertyChangedSignal("AbsoluteSize"):Connect(syncPreviewPos)
+            _espPreviewConns[#_espPreviewConns + 1] = mainHost:GetPropertyChangedSignal("Visible"):Connect(function()
+                if not mainHost.Visible then
+                    pv.Visible = false
+                else
+                    _updateEspPreview()
+                end
+            end)
+            task.defer(syncPreviewPos)
+        end
+
+        local pvCorner = Instance.new("UICorner")
+        pvCorner.CornerRadius = UDim.new(0, 8)
+        pvCorner.Parent = pv
+        local pvStroke = Instance.new("UIStroke")
+        pvStroke.Color = Color3.fromRGB(40, 42, 50)
+        pvStroke.Thickness = 1
+        pvStroke.Parent = pv
+
+        local hdr = Instance.new("Frame")
+        hdr.BackgroundColor3 = Color3.fromRGB(22, 23, 26)
+        hdr.BorderSizePixel = 0
+        hdr.Size = UDim2.new(1, 0, 0, 30)
+        hdr.ZIndex = 21
+        hdr.Parent = pv
+        local hdrCorner = Instance.new("UICorner")
+        hdrCorner.CornerRadius = UDim.new(0, 8)
+        hdrCorner.Parent = hdr
+        local hdrTitle = Instance.new("TextLabel")
+        hdrTitle.BackgroundTransparency = 1
+        hdrTitle.Size = UDim2.fromScale(1, 1)
+        hdrTitle.Font = Enum.Font.GothamBold
+        hdrTitle.TextSize = 11
+        hdrTitle.TextColor3 = Color3.fromRGB(200, 205, 215)
+        hdrTitle.Text = "ESP PREVIEW"
+        hdrTitle.ZIndex = 22
+        hdrTitle.Parent = hdr
+
+        local stage = Instance.new("Frame")
+        stage.BackgroundTransparency = 1
+        stage.Position = UDim2.fromOffset(0, 32)
+        stage.Size = UDim2.new(1, 0, 1, -34)
+        stage.ZIndex = 21
+        stage.Parent = pv
+
+        -- Dummy silhouette (center X = 105)
+        local function mkPart(x, y, w, h, r)
+            local f = Instance.new("Frame")
+            f.BackgroundColor3 = Color3.fromRGB(58, 62, 74)
+            f.BorderSizePixel = 0
+            f.Position = UDim2.fromOffset(x, y)
+            f.Size = UDim2.fromOffset(w, h)
+            f.ZIndex = 23
+            f.Parent = stage
+            local c = Instance.new("UICorner")
+            c.CornerRadius = UDim.new(0, r or 4)
+            c.Parent = f
+            return f
+        end
+        mkPart(91, 56, 28, 28, 14) -- Head
+        mkPart(83, 88, 44, 58, 5)  -- Torso
+        mkPart(65, 90, 15, 52, 5)  -- Left Arm
+        mkPart(130, 90, 15, 52, 5) -- Right Arm
+        mkPart(84, 150, 19, 58, 5) -- Left Leg
+        mkPart(107, 150, 19, 58, 5)-- Right Leg
+
+        -- Box Fill / Image Fill
+        local pvFill = Instance.new("Frame")
+        pvFill.BackgroundColor3 = Color3.fromRGB(255, 95, 115)
+        pvFill.BackgroundTransparency = 0.72
+        pvFill.BorderSizePixel = 0
+        pvFill.Position = UDim2.fromOffset(60, 52)
+        pvFill.Size = UDim2.fromOffset(90, 160)
+        pvFill.Visible = false
+        pvFill.ZIndex = 22
+        pvFill.Parent = stage
+
+        local pvFillImg = Instance.new("ImageLabel")
+        pvFillImg.BackgroundTransparency = 1
+        pvFillImg.Size = UDim2.fromScale(1, 1)
+        pvFillImg.ScaleType = Enum.ScaleType.Stretch
+        pvFillImg.ImageTransparency = 0.35
+        pvFillImg.Visible = false
+        pvFillImg.ZIndex = 22
+        pvFillImg.Parent = pvFill
+
+        -- Box Full Outline
+        local pvBoxFull = Instance.new("Frame")
+        pvBoxFull.BackgroundTransparency = 1
+        pvBoxFull.Position = UDim2.fromOffset(60, 52)
+        pvBoxFull.Size = UDim2.fromOffset(90, 160)
+        pvBoxFull.Visible = false
+        pvBoxFull.ZIndex = 25
+        pvBoxFull.Parent = stage
+        local pvBoxStroke = Instance.new("UIStroke")
+        pvBoxStroke.Thickness = 1.5
+        pvBoxStroke.Color = Color3.fromRGB(255, 95, 115)
+        pvBoxStroke.Parent = pvBoxFull
+
+        -- Box Corner Lines
+        local cornerLines = {}
+        local function mkCorner(x, y, w, h)
+            local l = Instance.new("Frame")
+            l.BorderSizePixel = 0
+            l.Position = UDim2.fromOffset(x, y)
+            l.Size = UDim2.fromOffset(w, h)
+            l.Visible = false
+            l.ZIndex = 25
+            l.Parent = stage
+            cornerLines[#cornerLines + 1] = l
+        end
+        mkCorner(60, 52, 20, 2); mkCorner(60, 52, 2, 22)
+        mkCorner(130, 52, 20, 2); mkCorner(148, 52, 2, 22)
+        mkCorner(60, 210, 20, 2); mkCorner(60, 190, 2, 22)
+        mkCorner(130, 210, 20, 2); mkCorner(148, 190, 2, 22)
+
+        -- Bone lines
+        local boneLines = {}
+        local function mkBone(x1, y1, x2, y2)
+            local dx, dy = x2 - x1, y2 - y1
+            local len = math.sqrt(dx * dx + dy * dy)
+            local l = Instance.new("Frame")
+            l.BorderSizePixel = 0
+            l.AnchorPoint = Vector2.new(0.5, 0.5)
+            l.Position = UDim2.fromOffset((x1 + x2) * 0.5, (y1 + y2) * 0.5)
+            l.Size = UDim2.fromOffset(len, 1.5)
+            l.Rotation = math.deg(math.atan2(dy, dx))
+            l.Visible = false
+            l.ZIndex = 26
+            l.Parent = stage
+            boneLines[#boneLines + 1] = l
+        end
+        mkBone(105, 70, 105, 140)  -- Spine
+        mkBone(74, 96, 136, 96)    -- Shoulders
+        mkBone(74, 96, 72, 140)    -- Left Arm
+        mkBone(136, 96, 138, 140)  -- Right Arm
+        mkBone(94, 140, 116, 140)  -- Pelvis
+        mkBone(94, 140, 92, 206)   -- Left Leg
+        mkBone(116, 140, 118, 206) -- Right Leg
+
+        -- Tracer line (bottom center to feet)
+        local pvTracer = Instance.new("Frame")
+        pvTracer.BorderSizePixel = 0
+        pvTracer.AnchorPoint = Vector2.new(0.5, 0.5)
+        pvTracer.Position = UDim2.fromOffset(105, 248)
+        pvTracer.Size = UDim2.fromOffset(2, 72)
+        pvTracer.Visible = false
+        pvTracer.ZIndex = 24
+        pvTracer.Parent = stage
+
+        -- Text labels
+        local function mkPvLbl(y, txt, sz)
+            local l = Instance.new("TextLabel")
+            l.BackgroundTransparency = 1
+            l.Position = UDim2.fromOffset(6, y)
+            l.Size = UDim2.new(1, -12, 0, 15)
+            l.Font = Enum.Font.GothamBold
+            l.TextSize = sz or 11
+            l.TextStrokeTransparency = 0.35
+            l.Text = txt
+            l.Visible = false
+            l.ZIndex = 27
+            l.Parent = stage
+            return l
+        end
+        local pvRank = mkPvLbl(16, "[Gold III]", 10)
+        pvRank.TextColor3 = Color3.fromRGB(255, 215, 90)
+        local pvName = mkPvLbl(33, "EnemyPlayer", 12)
+        local pvKatana = mkPvLbl(118, "DEFLECTING", 11)
+        local pvWep = mkPvLbl(218, "Assault Rifle", 11)
+        local pvAmmo = mkPvLbl(234, "30 / 30", 10)
+        local pvDist = mkPvLbl(250, "24m", 10)
+
+        _updateEspPreview = function()
+            if not pv or not pv.Parent then return end
+            local anyEsp = espSettings.Box or espSettings.BoxFill or espSettings.BoxFillImage
+                or espSettings.Distance or espSettings.Weapon or espSettings.Ammo
+                or espSettings.Rank or espSettings.Katana or espSettings.Bone
+                or espSettings.Tracer or espSettings.Name or espSettings.WallESP
+                or teamEspSettings.Enabled
+            local mainVis = (not mainHost) or mainHost.Visible
+            pv.Visible = (not not anyEsp) and mainVis
+            if not pv.Visible then return end
+            syncPreviewPos()
+
+            local boxCol = espSettings.Box and espSettings.BoxColor or teamEspSettings.BoxColor
+            local showBox = espSettings.Box or teamEspSettings.Enabled
+            local isCorner = (espSettings.BoxType == "Corner")
+            pvBoxFull.Visible = showBox and not isCorner
+            pvBoxStroke.Color = boxCol
+            for _, cl in ipairs(cornerLines) do
+                cl.Visible = showBox and isCorner
+                cl.BackgroundColor3 = boxCol
+            end
+
+            pvFill.Visible = espSettings.BoxFill or espSettings.BoxFillImage
+            pvFill.BackgroundColor3 = espSettings.BoxFillColor
+            pvFill.BackgroundTransparency = espSettings.BoxFillImage and 1 or 0.72
+            if espSettings.BoxFillImage and espSettings.BoxFillImageID ~= "" then
+                local idStr = tostring(espSettings.BoxFillImageID):gsub("%D", "")
+                pvFillImg.Image = (idStr ~= "") and ("rbxassetid://" .. idStr) or ""
+                pvFillImg.Visible = (idStr ~= "")
+            else
+                pvFillImg.Visible = false
+            end
+
+            for _, bl in ipairs(boneLines) do
+                bl.Visible = espSettings.Bone
+                bl.BackgroundColor3 = espSettings.BoneColor
+            end
+
+            pvTracer.Visible = espSettings.Tracer
+            pvTracer.BackgroundColor3 = espSettings.TracerColor
+
+            pvRank.Visible = espSettings.Rank
+            pvName.Visible = espSettings.Name or teamEspSettings.Enabled
+            pvName.TextColor3 = espSettings.Name and espSettings.NameColor or teamEspSettings.NameColor
+            pvKatana.Visible = espSettings.Katana
+            pvKatana.TextColor3 = espSettings.KatanaColor
+            pvWep.Visible = espSettings.Weapon
+            pvWep.TextColor3 = espSettings.WeaponColor
+            pvAmmo.Visible = espSettings.Ammo
+            pvAmmo.TextColor3 = espSettings.AmmoColor
+            pvDist.Visible = espSettings.Distance
+            pvDist.TextColor3 = espSettings.DistanceColor
+        end
+    end
+end
+
 local function _syncEspMaster()
     local anyOn = espSettings.Box or espSettings.BoxFill or espSettings.BoxFillImage
         or espSettings.Distance or espSettings.Weapon or espSettings.Ammo
@@ -2274,39 +2512,41 @@ local function _syncEspMaster()
         for _, c in pairs(espCache) do hidePlayerEspCache(c) end
         for p in pairs(wallEspHighlightCache) do clearHighlight(p) end
     end
+    _updateEspPreview()
 end
 
 local EspTab = VisSec:CreateTab({ Name = "ESP", Columns = 2 }, "EspTab")
 local EspBox = EspTab:CreateGroupbox({ Name = "ESP", Column = 1 }, "VIS_ESP")
 local espBoxChk = EspBox:CreateCheckbox({ Name = "Box", CurrentValue = false, Callback = function(v) espSettings.Box = v; _syncEspMaster() end }, "ESP_Box")
-espBoxChk:AddColorPicker({ Name = "Box Color", CurrentValue = Color3.fromRGB(255, 95, 115), Callback = function(c) espSettings.BoxColor = c end }, "ESP_Box_Color")
+espBoxChk:AddColorPicker({ Name = "Box Color", CurrentValue = Color3.fromRGB(255, 95, 115), Callback = function(c) espSettings.BoxColor = c; _updateEspPreview() end }, "ESP_Box_Color")
 local espTypeLbl = EspBox:CreateLabel({ Name = "Box Type" }, "ESP_BoxTypeLbl")
 espTypeLbl:AddDropdown({ Options = { "Full", "Corner" }, CurrentOption = { "Full" }, Callback = function(opt)
     espSettings.BoxType = (type(opt) == "table" and opt[1]) or opt or "Full"
+    _updateEspPreview()
 end })
 local espFillChk = EspBox:CreateCheckbox({ Name = "Box fill", CurrentValue = false, Callback = function(v) espSettings.BoxFill = v; _syncEspMaster() end }, "ESP_BoxFill")
-espFillChk:AddColorPicker({ Name = "Box Fill Color", CurrentValue = Color3.fromRGB(255, 95, 115), Transparency = 0.7, Callback = function(c) espSettings.BoxFillColor = c end }, "ESP_BoxFill_Color")
+espFillChk:AddColorPicker({ Name = "Box Fill Color", CurrentValue = Color3.fromRGB(255, 95, 115), Transparency = 0.7, Callback = function(c) espSettings.BoxFillColor = c; _updateEspPreview() end }, "ESP_BoxFill_Color")
 EspBox:CreateCheckbox({ Name = "Use Image Fill", CurrentValue = false, Callback = function(v) espSettings.BoxFillImage = v; _syncEspMaster() end }, "ESP_BoxFillImage")
-EspBox:CreateInput({ Name = "Image ID", PlaceholderText = "e.g. 123456789", Callback = function(v) espSettings.BoxFillImageID = tostring(v or "") end }, "ESP_BoxFillImageID")
+EspBox:CreateInput({ Name = "Image ID", PlaceholderText = "e.g. 123456789", Callback = function(v) espSettings.BoxFillImageID = tostring(v or ""); _updateEspPreview() end }, "ESP_BoxFillImageID")
 local espDistChk = EspBox:CreateCheckbox({ Name = "DistanceEsp", CurrentValue = false, Callback = function(v) espSettings.Distance = v; _syncEspMaster() end }, "ESP_Distance")
-espDistChk:AddColorPicker({ Name = "Distance Color", CurrentValue = Color3.fromRGB(255, 255, 255), Callback = function(c) espSettings.DistanceColor = c end }, "ESP_Distance_Color")
+espDistChk:AddColorPicker({ Name = "Distance Color", CurrentValue = Color3.fromRGB(255, 255, 255), Callback = function(c) espSettings.DistanceColor = c; _updateEspPreview() end }, "ESP_Distance_Color")
 local espWepChk = EspBox:CreateCheckbox({ Name = "WeaponESP", CurrentValue = false, Callback = function(v) espSettings.Weapon = v; _syncEspMaster() end }, "ESP_Weapon")
-espWepChk:AddColorPicker({ Name = "Weapon Color", CurrentValue = Color3.fromRGB(255, 255, 255), Callback = function(c) espSettings.WeaponColor = c end }, "ESP_Weapon_Color")
+espWepChk:AddColorPicker({ Name = "Weapon Color", CurrentValue = Color3.fromRGB(255, 255, 255), Callback = function(c) espSettings.WeaponColor = c; _updateEspPreview() end }, "ESP_Weapon_Color")
 local espAmmoChk = EspBox:CreateCheckbox({ Name = "AmmoESP", CurrentValue = false, Callback = function(v) espSettings.Ammo = v; _syncEspMaster() end }, "ESP_Ammo")
-espAmmoChk:AddColorPicker({ Name = "Ammo Color", CurrentValue = Color3.fromRGB(255, 255, 255), Callback = function(c) espSettings.AmmoColor = c end }, "ESP_Ammo_Color")
+espAmmoChk:AddColorPicker({ Name = "Ammo Color", CurrentValue = Color3.fromRGB(255, 255, 255), Callback = function(c) espSettings.AmmoColor = c; _updateEspPreview() end }, "ESP_Ammo_Color")
 EspBox:CreateCheckbox({ Name = "RankESP", CurrentValue = false, Callback = function(v) espSettings.Rank = v; _syncEspMaster() end }, "ESP_Rank")
 local espKatChk = EspBox:CreateCheckbox({ Name = "KatanaESP", CurrentValue = false, Callback = function(v)
     espSettings.Katana = v
     if v and getgenv()._ALSL_EnsureParticleHook then getgenv()._ALSL_EnsureParticleHook() end
     _syncEspMaster()
 end }, "ESP_Katana")
-espKatChk:AddColorPicker({ Name = "Katana Color", CurrentValue = Color3.fromRGB(255, 200, 80), Callback = function(c) espSettings.KatanaColor = c end }, "ESP_Katana_Color")
+espKatChk:AddColorPicker({ Name = "Katana Color", CurrentValue = Color3.fromRGB(255, 200, 80), Callback = function(c) espSettings.KatanaColor = c; _updateEspPreview() end }, "ESP_Katana_Color")
 local espBoneChk = EspBox:CreateCheckbox({ Name = "BoneESP", CurrentValue = false, Callback = function(v) espSettings.Bone = v; _syncEspMaster() end }, "ESP_Bone")
-espBoneChk:AddColorPicker({ Name = "Bone Color", CurrentValue = Color3.fromRGB(255, 255, 255), Callback = function(c) espSettings.BoneColor = c end }, "ESP_Bone_Color")
+espBoneChk:AddColorPicker({ Name = "Bone Color", CurrentValue = Color3.fromRGB(255, 255, 255), Callback = function(c) espSettings.BoneColor = c; _updateEspPreview() end }, "ESP_Bone_Color")
 local espTrChk = EspBox:CreateCheckbox({ Name = "TracerESP", CurrentValue = false, Callback = function(v) espSettings.Tracer = v; _syncEspMaster() end }, "ESP_Tracer")
-espTrChk:AddColorPicker({ Name = "Tracer Color", CurrentValue = Color3.fromRGB(255, 255, 255), Callback = function(c) espSettings.TracerColor = c end }, "ESP_Tracer_Color")
+espTrChk:AddColorPicker({ Name = "Tracer Color", CurrentValue = Color3.fromRGB(255, 255, 255), Callback = function(c) espSettings.TracerColor = c; _updateEspPreview() end }, "ESP_Tracer_Color")
 local espNameChk = EspBox:CreateCheckbox({ Name = "NameESP", CurrentValue = false, Callback = function(v) espSettings.Name = v; _syncEspMaster() end }, "ESP_Name")
-espNameChk:AddColorPicker({ Name = "Name Color", CurrentValue = Color3.fromRGB(255, 255, 255), Callback = function(c) espSettings.NameColor = c end }, "ESP_Name_Color")
+espNameChk:AddColorPicker({ Name = "Name Color", CurrentValue = Color3.fromRGB(255, 255, 255), Callback = function(c) espSettings.NameColor = c; _updateEspPreview() end }, "ESP_Name_Color")
 
 local TeamEspBox = EspTab:CreateGroupbox({ Name = "Team ESP", Column = 2 }, "VIS_TeamESP")
 local teamEspChk = TeamEspBox:CreateCheckbox({ Name = "Team ESP", CurrentValue = false, Callback = function(v)
@@ -2314,11 +2554,13 @@ local teamEspChk = TeamEspBox:CreateCheckbox({ Name = "Team ESP", CurrentValue =
     if not v then
         for _, c in pairs(teamEspCache) do hidePlayerEspCache(c) end
     end
+    _updateEspPreview()
 end }, "TESP_Enabled")
 teamEspChk:AddColorPicker({ Name = "Team Color", CurrentValue = Color3.fromRGB(110, 220, 165), Callback = function(c)
     teamEspSettings.BoxColor = c
     teamEspSettings.NameColor = c
     teamEspSettings.TracerColor = c
+    _updateEspPreview()
 end }, "TESP_Color")
 
 -- 2. Resolution
@@ -3860,9 +4102,9 @@ do
     end)
 end
 
--- ==================== SETTING ====================
-local SetSec = Window:CreateTabSection("Setting", true)
-local SetTab = SetSec:CreateTab({ Name = "Setting", Columns = 2 }, "SettingTab")
+-- ==================== SETTINGS ====================
+local SetSec = Window:CreateTabSection("Settings", true)
+local SetTab = SetSec:CreateTab({ Name = "Settings", Columns = 2 }, "SettingTab")
 
 local MenuBox = SetTab:CreateGroupbox({ Name = "Menu", Column = 1 }, "SET_Menu")
 MenuBox:CreateKeybind({
