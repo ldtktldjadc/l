@@ -116,6 +116,7 @@ local AimLockSettings = {
     SmoothY = 0,
     Sensitivity = 1,
     FovEnabled = false,
+    FovMode = "ScreenCenter",
     FovSize = 150,
     FovShape = "Circle",
     FovStyle = "Smooth",
@@ -196,11 +197,27 @@ local function isBehindWall(targetPos, targetChar, wallCheckEnabled, ignoreTrans
     _wallIgnore[1] = cam
     if lp.Character then _wallIgnore[#_wallIgnore + 1] = lp.Character end
     if targetChar then _wallIgnore[#_wallIgnore + 1] = targetChar end
-    _wallParams.FilterDescendantsInstances = _wallIgnore
     local origin = cam.CFrame.Position
-    local ok, result = pcall(workspace.Raycast, workspace, origin, targetPos - origin, _wallParams)
-    if not (ok and result and result.Instance) then return false end
-    if ignoreTransparent and result.Instance.Transparency >= 0.8 then return false end
+    local dir = targetPos - origin
+    if dir.Magnitude < 0.01 then return false end
+
+    for _ = 1, 8 do
+        _wallParams.FilterDescendantsInstances = _wallIgnore
+        local ok, result = pcall(workspace.Raycast, workspace, origin, dir, _wallParams)
+        if not (ok and result and result.Instance) then
+            return false
+        end
+        local hit = result.Instance
+        local hitModel = hit:FindFirstAncestorOfClass("Model")
+        local isOtherChar = hitModel and Players:GetPlayerFromCharacter(hitModel) ~= nil
+        local isHitbox = string.find(string.lower(hit.Name), "hitbox") ~= nil
+        local isTransparentSkip = (ignoreTransparent and hit.Transparency >= 0.9)
+        if isOtherChar or isHitbox or isTransparentSkip or (hit.Transparency >= 0.98 and not hit.CanCollide) then
+            _wallIgnore[#_wallIgnore + 1] = hit
+        else
+            return true
+        end
+    end
     return true
 end
 
@@ -249,11 +266,55 @@ local function getHealth(entity)
     return 0
 end
 
+local function getFollowEnemyScreenPos(camera)
+    if not camera then return Vector2.zero end
+    local screenCenter = camera.ViewportSize / 2
+    if not FighterController or type(FighterController.Objects) ~= "table" then return screenCenter end
+    local bestPos, bestDist = nil, math.huge
+    for _, fighter in pairs(FighterController.Objects) do
+        local isAlive = fighter.Entity and (getHealth(fighter.Entity) > 0)
+        if not AimLockSettings.AliveCheck then isAlive = true end
+        if fighter ~= FighterController.LocalFighter and fighter.Entity and isAlive and isEnemy(fighter.Player, AimLockSettings.TeamCheck) then
+            local char = fighter.Entity.Model
+            local hrp = char and char:FindFirstChild("HumanoidRootPart")
+            if hrp and lp.Character and lp.Character:FindFirstChild("HumanoidRootPart") then
+                local worldDist = (hrp.Position - lp.Character.HumanoidRootPart.Position).Magnitude
+                if worldDist <= AimLockSettings.Distance then
+                    local part = resolveTargetPart(char, AimLockSettings.TargetPart)
+                    if part then
+                        local sp, onScreen = camera:WorldToViewportPoint(part.Position)
+                        if onScreen and sp.Z > 0 and not isBehindWall(part.Position, char, AimLockSettings.VisibleCheck, true) then
+                            local p2 = Vector2.new(sp.X, sp.Y)
+                            local d = (p2 - screenCenter).Magnitude
+                            if d < bestDist then
+                                bestDist = d
+                                bestPos = p2
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return bestPos or screenCenter
+end
+
+local function getFovCenter(camera)
+    if not camera then return Vector2.zero end
+    local mode = AimLockSettings.FovMode or "ScreenCenter"
+    if mode == "Mouse" then
+        return UserInputService:GetMouseLocation()
+    elseif mode == "FollowEnemy" then
+        return getFollowEnemyScreenPos(camera)
+    end
+    return camera.ViewportSize / 2
+end
+
 local function getTarget()
     if not AimLockSettings.Enabled then return nil, nil end
     local camera = workspace.CurrentCamera
     if not camera then return nil, nil end
-    local screenCenter = camera.ViewportSize / 2
+    local screenCenter = getFovCenter(camera)
 
     if AL_LockedTarget and not AimLockSettings.StickyAim then
         AL_LockedTarget = nil
@@ -556,7 +617,7 @@ end
 local _fovWasVisible = false
 local _lastFovGrad, _lastFovC1, _lastFovC2, _cachedFovSeq = nil, nil, nil, nil
 local fovConn = RunService.RenderStepped:Connect(function()
-    if not (AimLockSettings.Enabled and AimLockSettings.FovEnabled) then
+    if not AimLockSettings.FovEnabled then
         if _fovWasVisible then
             _fovWasVisible = false
             fovMainFrame.Visible = false
@@ -567,7 +628,7 @@ local fovConn = RunService.RenderStepped:Connect(function()
     local camera = workspace.CurrentCamera
     if not camera then return end
     _fovWasVisible = true
-    local center = camera.ViewportSize / 2
+    local center = getFovCenter(camera)
     local baseSize = AimLockSettings.FovSize or 150
     local currentRadius = baseSize
     local style = AimLockSettings.FovStyle or "Smooth"
@@ -662,6 +723,259 @@ local Window = Starlight:CreateWindow({
     Subtitle = "Starlight",
 })
 
+-- ========== CONFIG AUTO-REGISTRY ==========
+local _cfgItems = {}
+local _cfgSkipIds = { CFG_Name = true, CFG_ListLbl = true, CFG_List = true, CFG_AutoLbl = true }
+local function _colorToHex(col)
+    if typeof(col) ~= "Color3" then return "FFFFFF" end
+    return string.format("%02X%02X%02X", math.floor(col.R * 255 + 0.5), math.floor(col.G * 255 + 0.5), math.floor(col.B * 255 + 0.5))
+end
+local function _hexToColor(hex)
+    if type(hex) ~= "string" then return nil end
+    local r, g, b = hex:match("^#?(%x%x)(%x%x)(%x%x)$")
+    if not r then return nil end
+    return Color3.fromRGB(tonumber(r, 16), tonumber(g, 16), tonumber(b, 16))
+end
+
+local function _wrapInlineColor(obj)
+    if obj and type(obj.AddColorPicker) == "function" then
+        local origACP = obj.AddColorPicker
+        obj.AddColorPicker = function(oSelf, cpCfg, cpIdx)
+            local cpObj = origACP(oSelf, cpCfg, cpIdx)
+            local cid = cpIdx or (cpCfg and cpCfg.Name)
+            if cid and not _cfgSkipIds[cid] and cpObj then
+                _cfgItems[cid] = {
+                    get = function()
+                        local c = cpObj.Values and cpObj.Values.CurrentValue
+                        local a = cpObj.Values and (cpObj.Values.Transparency or cpObj.Values.Alpha)
+                        return { hex = _colorToHex(c), alpha = a }
+                    end,
+                    set = function(v)
+                        local col = (type(v) == "table" and _hexToColor(v.hex)) or (type(v) == "string" and _hexToColor(v))
+                        if not col then return end
+                        local a = (type(v) == "table" and tonumber(v.alpha)) or nil
+                        if cpObj.Set then pcall(cpObj.Set, cpObj, { CurrentValue = col, Transparency = a }) end
+                        if cpCfg and cpCfg.Callback then pcall(cpCfg.Callback, col, a) end
+                    end,
+                }
+            end
+            return cpObj
+        end
+    end
+    return obj
+end
+
+local function _makeStateButton(box, labelName, id, defVal, onChange)
+    local state = not not defVal
+    local btn
+    local function syncText()
+        if btn and btn.Set then
+            pcall(btn.Set, btn, { Name = labelName .. (state and " [ON]" or " [OFF]") })
+        end
+    end
+    btn = box:CreateButton({
+        Name = labelName .. (state and " [ON]" or " [OFF]"),
+        Style = 2,
+        Callback = function()
+            state = not state
+            syncText()
+            if onChange then pcall(onChange, state) end
+        end,
+    }, id)
+    if id and not _cfgSkipIds[id] then
+        _cfgItems[id] = {
+            get = function() return state end,
+            set = function(v)
+                state = not not v
+                syncText()
+                if onChange then pcall(onChange, state) end
+            end,
+        }
+    end
+    return btn
+end
+
+local function _wrapBox(box)
+    if not box or box._cfgWrapped then return box end
+    box._cfgWrapped = true
+
+    local origButton = box.CreateButton
+    if type(origButton) == "function" then
+        box.CreateButton = function(self, ec, eidx)
+            return _wrapInlineColor(origButton(self, ec, eidx))
+        end
+    end
+
+    local origToggle = box.CreateToggle
+    if type(origToggle) == "function" then
+        box.CreateToggle = function(self, ec, eidx)
+            local obj = _wrapInlineColor(origToggle(self, ec, eidx))
+            local id = eidx or (ec and ec.Name)
+            if id and not _cfgSkipIds[id] and obj then
+                _cfgItems[id] = {
+                    isEnable = (ec and ec.Name == "Enabled"),
+                    get = function() return not not (obj.Values and obj.Values.CurrentValue) end,
+                    set = function(v)
+                        v = not not v
+                        if obj.Set then pcall(obj.Set, obj, { CurrentValue = v }) end
+                        if ec and ec.Callback then pcall(ec.Callback, v) end
+                    end,
+                }
+            end
+            return obj
+        end
+    end
+
+    local origSlider = box.CreateSlider
+    if type(origSlider) == "function" then
+        box.CreateSlider = function(self, ec, eidx)
+            local obj = origSlider(self, ec, eidx)
+            local id = eidx or (ec and ec.Name)
+            if id and not _cfgSkipIds[id] and obj then
+                _cfgItems[id] = {
+                    get = function() return obj.Values and obj.Values.CurrentValue end,
+                    set = function(v)
+                        local num = tonumber(v)
+                        if num == nil then return end
+                        if obj.Set then pcall(obj.Set, obj, { CurrentValue = num }) end
+                        if ec and ec.Callback then pcall(ec.Callback, num) end
+                    end,
+                }
+            end
+            return obj
+        end
+    end
+
+    local origColor = box.CreateColorPicker
+    if type(origColor) == "function" then
+        box.CreateColorPicker = function(self, ec, eidx)
+            local obj = origColor(self, ec, eidx)
+            local id = eidx or (ec and ec.Name)
+            if id and not _cfgSkipIds[id] and obj then
+                _cfgItems[id] = {
+                    get = function()
+                        local c = obj.Values and obj.Values.CurrentValue
+                        local a = obj.Values and (obj.Values.Transparency or obj.Values.Alpha)
+                        return { hex = _colorToHex(c), alpha = a }
+                    end,
+                    set = function(v)
+                        local col = (type(v) == "table" and _hexToColor(v.hex)) or (type(v) == "string" and _hexToColor(v))
+                        if not col then return end
+                        local a = (type(v) == "table" and tonumber(v.alpha)) or nil
+                        if obj.Set then pcall(obj.Set, obj, { CurrentValue = col, Transparency = a }) end
+                        if ec and ec.Callback then pcall(ec.Callback, col, a) end
+                    end,
+                }
+            end
+            return obj
+        end
+    end
+
+    local origInput = box.CreateInput
+    if type(origInput) == "function" then
+        box.CreateInput = function(self, ec, eidx)
+            local obj = origInput(self, ec, eidx)
+            local id = eidx or (ec and ec.Name)
+            if id and not _cfgSkipIds[id] and obj then
+                _cfgItems[id] = {
+                    get = function() return tostring((obj.Values and obj.Values.CurrentValue) or "") end,
+                    set = function(v)
+                        local s = tostring(v or "")
+                        if obj.Set then pcall(obj.Set, obj, { CurrentValue = s }) end
+                        if ec and ec.Callback then pcall(ec.Callback, s) end
+                    end,
+                }
+            end
+            return obj
+        end
+    end
+
+    local origKeybind = box.CreateKeybind
+    if type(origKeybind) == "function" then
+        box.CreateKeybind = function(self, ec, eidx)
+            local obj = origKeybind(self, ec, eidx)
+            local id = eidx or (ec and ec.Name)
+            if id and not _cfgSkipIds[id] and obj then
+                _cfgItems[id] = {
+                    get = function()
+                        return {
+                            key = tostring((obj.Values and obj.Values.CurrentKeybind) or "None"),
+                            mode = tostring((obj.Values and obj.Values.Mode) or "Toggle"),
+                        }
+                    end,
+                    set = function(v)
+                        if type(v) == "table" then
+                            local k = tostring(v.key or "None")
+                            local m = tostring(v.mode or "Toggle")
+                            if obj.Values then obj.Values.Mode = m end
+                            if obj.Set then pcall(obj.Set, obj, { CurrentKeybind = k, Mode = m }) end
+                            if ec and ec.ChangedCallback then pcall(ec.ChangedCallback, k) end
+                        elseif type(v) == "string" then
+                            if obj.Set then pcall(obj.Set, obj, { CurrentKeybind = v }) end
+                            if ec and ec.ChangedCallback then pcall(ec.ChangedCallback, v) end
+                        end
+                    end,
+                }
+            end
+            return obj
+        end
+    end
+
+    local origLabel = box.CreateLabel
+    if type(origLabel) == "function" then
+        box.CreateLabel = function(self, ec, eidx)
+            local lblObj = origLabel(self, ec, eidx)
+            if lblObj and type(lblObj.AddDropdown) == "function" then
+                local origDD = lblObj.AddDropdown
+                lblObj.AddDropdown = function(lSelf, dc, didx)
+                    local dObj = origDD(lSelf, dc, didx)
+                    local id = didx or (eidx and (tostring(eidx) .. "_DD"))
+                    if id and not _cfgSkipIds[eidx] and not _cfgSkipIds[id] and dObj then
+                        _cfgItems[id] = {
+                            get = function()
+                                local cur = dObj.Values and dObj.Values.CurrentOption
+                                if type(cur) == "table" then return cur[1] end
+                                return cur
+                            end,
+                            set = function(v)
+                                if v == nil then return end
+                                local optTbl = (type(v) == "table") and v or { v }
+                                if dObj.Set then pcall(dObj.Set, dObj, { CurrentOption = optTbl }) end
+                                if dc and dc.Callback then pcall(dc.Callback, optTbl) end
+                            end,
+                        }
+                    end
+                    return dObj
+                end
+            end
+            return lblObj
+        end
+    end
+
+    return box
+end
+
+do
+    local origCreateTabSection = Window.CreateTabSection
+    Window.CreateTabSection = function(self, ...)
+        local sec = origCreateTabSection(self, ...)
+        if sec and type(sec.CreateTab) == "function" then
+            local origCreateTab = sec.CreateTab
+            sec.CreateTab = function(sSelf, ...)
+                local tab = origCreateTab(sSelf, ...)
+                if tab and type(tab.CreateGroupbox) == "function" then
+                    local origCreateGB = tab.CreateGroupbox
+                    tab.CreateGroupbox = function(tSelf, ...)
+                        return _wrapBox(origCreateGB(tSelf, ...))
+                    end
+                end
+                return tab
+            end
+        end
+        return sec
+    end
+end
+
 Window:CreateHomeTab({
     Name = "Home",
     GameName = "KeittyHub",
@@ -707,9 +1021,13 @@ AimBox:CreateSlider({ Name = "Smoothness Y", Range = { 0, 50 }, Increment = 0.1,
 AimBox:CreateSlider({ Name = "Sensitivity", Range = { 0, 2 }, Increment = 0.01, CurrentValue = 1, Callback = function(v) AimLockSettings.Sensitivity = v end }, "AL_Sens")
 
 local FovBox = AimTab:CreateGroupbox({ Name = "FOV", Column = 2 }, "AB_Fov")
-FovBox:CreateToggle({ Name = "FOV Enabled", CurrentValue = false, Style = 2, Callback = function(v) AimLockSettings.FovEnabled = v end }, "AL_FovOn")
-FovBox:CreateColorPicker({ Name = "FOV Color 1", CurrentValue = Color3.fromRGB(190, 155, 255), Callback = function(c) AimLockSettings.FovColor = c end }, "AL_FovCol1")
-FovBox:CreateColorPicker({ Name = "FOV Color 2", CurrentValue = Color3.fromRGB(125, 200, 230), Callback = function(c) AimLockSettings.FovColor2 = c end }, "AL_FovCol2")
+local fovEnableToggle = FovBox:CreateToggle({ Name = "FOV Enabled", CurrentValue = false, Style = 2, Callback = function(v) AimLockSettings.FovEnabled = v end }, "AL_FovOn")
+fovEnableToggle:AddColorPicker({ Name = "FOV Color 1", CurrentValue = Color3.fromRGB(190, 155, 255), Callback = function(c) AimLockSettings.FovColor = c end }, "AL_FovCol1")
+fovEnableToggle:AddColorPicker({ Name = "FOV Color 2", CurrentValue = Color3.fromRGB(125, 200, 230), Callback = function(c) AimLockSettings.FovColor2 = c end }, "AL_FovCol2")
+local fovModeLbl = FovBox:CreateLabel({ Name = "FOV Mode" }, "AL_ModeLbl")
+fovModeLbl:AddDropdown({ Options = { "ScreenCenter", "Mouse", "FollowEnemy" }, CurrentOption = { "ScreenCenter" }, Callback = function(opt)
+    AimLockSettings.FovMode = (type(opt) == "table" and opt[1]) or opt or "ScreenCenter"
+end }, "AL_FovMode")
 FovBox:CreateSlider({ Name = "Size", Range = { 20, 1000 }, Increment = 1, CurrentValue = 150, Callback = function(v) AimLockSettings.FovSize = v end }, "AL_FovSize")
 local fovShapeLbl = FovBox:CreateLabel({ Name = "Shape" }, "AL_ShapeLbl")
 fovShapeLbl:AddDropdown({ Options = { "Circle", "Square" }, CurrentOption = { "Circle" }, Callback = function(opt)
@@ -761,7 +1079,7 @@ end }, "SA_Team")
 local DeflectingPlayers = {}
 getgenv().DeflectingStartTimes = getgenv().DeflectingStartTimes or {}
 getgenv().RageSettings = {
-    Enabled = false,
+    Enabled = true,
     NoRecoil = false,
     NoSpread = false,
     RapidFire = false,
@@ -953,24 +1271,19 @@ end
 
 local GunTab = CombatSec:CreateTab({ Name = "GunMods", Columns = 1 }, "GunModsTab")
 local GunBox = GunTab:CreateGroupbox({ Name = "Gun Mods", Column = 1 }, "GM_Main")
-GunBox:CreateToggle({ Name = "Enabled", CurrentValue = false, Style = 2, Callback = function(v)
-    getgenv().RageSettings.Enabled = v
-    if _UpdateWeaponMods then _UpdateWeaponMods() end
-end }, "GM_Enabled")
-GunBox:CreateDivider()
-GunBox:CreateToggle({ Name = "No Spread", CurrentValue = false, Style = 2, Callback = function(v) getgenv().RageSettings.NoSpread = v end }, "GunMods_NoSpread")
-GunBox:CreateToggle({ Name = "No Recoil", CurrentValue = false, Style = 2, Callback = function(v) getgenv().RageSettings.NoRecoil = v end }, "GunMods_NoRecoil")
-GunBox:CreateToggle({ Name = "Rapid Fire", CurrentValue = false, Style = 2, Callback = function(v) getgenv().RageSettings.RapidFire = v end }, "GunMods_RapidFire")
-GunBox:CreateToggle({ Name = "Equip Faster", CurrentValue = false, Style = 2, Callback = function(v)
+_makeStateButton(GunBox, "No Spread", "GunMods_NoSpread", false, function(v) getgenv().RageSettings.NoSpread = v end)
+_makeStateButton(GunBox, "No Recoil", "GunMods_NoRecoil", false, function(v) getgenv().RageSettings.NoRecoil = v end)
+_makeStateButton(GunBox, "Rapid Fire", "GunMods_RapidFire", false, function(v) getgenv().RageSettings.RapidFire = v end)
+_makeStateButton(GunBox, "Equip Faster", "GunMods_EquipFaster", false, function(v)
     getgenv().RageSettings.EquipFaster = v
     if _UpdateWeaponMods then _UpdateWeaponMods() end
-end }, "GunMods_EquipFaster")
-GunBox:CreateToggle({ Name = "Anti Katana", CurrentValue = false, Style = 2, Callback = function(v)
+end)
+_makeStateButton(GunBox, "Anti Katana", "GunMods_AntiKatana", false, function(v)
     getgenv().RageSettings.AntiKatana = v
     if v and getgenv()._ALSL_EnsureParticleHook then getgenv()._ALSL_EnsureParticleHook() end
-end }, "GunMods_AntiKatana")
+end)
 GunBox:CreateSlider({ Name = "Anti Katana Delay (sec)", Range = { 0, 1 }, Increment = 0.01, CurrentValue = 0, Callback = function(v) getgenv().RageSettings.AntiKatanaDelay = v end }, "GunMods_AntiKatanaDelay")
-GunBox:CreateToggle({ Name = "Instant Scope", CurrentValue = false, Style = 2, Callback = function(v) getgenv().RageSettings.InstantScope = v end }, "GunMods_InstantScope")
+_makeStateButton(GunBox, "Instant Scope", "GunMods_InstantScope", false, function(v) getgenv().RageSettings.InstantScope = v end)
 
 -- 4. Fly & 5. Noclip
 local _movCleanup
@@ -1951,53 +2264,58 @@ end)
 local VisSec = Window:CreateTabSection("Visuals", true)
 
 -- 1. ESP
-local EspTab = VisSec:CreateTab({ Name = "ESP", Columns = 2 }, "EspTab")
-local EspBox = EspTab:CreateGroupbox({ Name = "ESP", Column = 1 }, "VIS_ESP")
-EspBox:CreateToggle({ Name = "Enabled", CurrentValue = false, Style = 2, Callback = function(v)
-    espSettings.MasterEnabled = v
-    if not v then
+local function _syncEspMaster()
+    local anyOn = espSettings.Box or espSettings.BoxFill or espSettings.BoxFillImage
+        or espSettings.Distance or espSettings.Weapon or espSettings.Ammo
+        or espSettings.Rank or espSettings.Katana or espSettings.Bone
+        or espSettings.Tracer or espSettings.Name or espSettings.WallESP
+    espSettings.MasterEnabled = not not anyOn
+    if not espSettings.MasterEnabled then
         for _, c in pairs(espCache) do hidePlayerEspCache(c) end
         for p in pairs(wallEspHighlightCache) do clearHighlight(p) end
     end
-end }, "ESP_Enabled")
-EspBox:CreateDivider()
-EspBox:CreateToggle({ Name = "Box", CurrentValue = false, Style = 2, Callback = function(v) espSettings.Box = v end }, "ESP_Box")
-EspBox:CreateColorPicker({ Name = "Box Color", CurrentValue = Color3.fromRGB(255, 95, 115), Callback = function(c) espSettings.BoxColor = c end }, "ESP_Box_Color")
+end
+
+local EspTab = VisSec:CreateTab({ Name = "ESP", Columns = 2 }, "EspTab")
+local EspBox = EspTab:CreateGroupbox({ Name = "ESP", Column = 1 }, "VIS_ESP")
+local espBoxBtn = _makeStateButton(EspBox, "Box", "ESP_Box", false, function(v) espSettings.Box = v; _syncEspMaster() end)
+espBoxBtn:AddColorPicker({ Name = "Box Color", CurrentValue = Color3.fromRGB(255, 95, 115), Callback = function(c) espSettings.BoxColor = c end }, "ESP_Box_Color")
 local espTypeLbl = EspBox:CreateLabel({ Name = "Box Type" }, "ESP_BoxTypeLbl")
 espTypeLbl:AddDropdown({ Options = { "Full", "Corner" }, CurrentOption = { "Full" }, Callback = function(opt)
     espSettings.BoxType = (type(opt) == "table" and opt[1]) or opt or "Full"
 end })
-EspBox:CreateToggle({ Name = "Box fill", CurrentValue = false, Style = 2, Callback = function(v) espSettings.BoxFill = v end }, "ESP_BoxFill")
-EspBox:CreateColorPicker({ Name = "Box Fill Color", CurrentValue = Color3.fromRGB(255, 95, 115), Transparency = 0.7, Callback = function(c) espSettings.BoxFillColor = c end }, "ESP_BoxFill_Color")
-EspBox:CreateToggle({ Name = "Use Image Fill", CurrentValue = false, Style = 2, Callback = function(v) espSettings.BoxFillImage = v end }, "ESP_BoxFillImage")
+local espFillBtn = _makeStateButton(EspBox, "Box fill", "ESP_BoxFill", false, function(v) espSettings.BoxFill = v; _syncEspMaster() end)
+espFillBtn:AddColorPicker({ Name = "Box Fill Color", CurrentValue = Color3.fromRGB(255, 95, 115), Transparency = 0.7, Callback = function(c) espSettings.BoxFillColor = c end }, "ESP_BoxFill_Color")
+_makeStateButton(EspBox, "Use Image Fill", "ESP_BoxFillImage", false, function(v) espSettings.BoxFillImage = v; _syncEspMaster() end)
 EspBox:CreateInput({ Name = "Image ID", PlaceholderText = "e.g. 123456789", Callback = function(v) espSettings.BoxFillImageID = tostring(v or "") end }, "ESP_BoxFillImageID")
-EspBox:CreateToggle({ Name = "DistanceEsp", CurrentValue = false, Style = 2, Callback = function(v) espSettings.Distance = v end }, "ESP_Distance")
-EspBox:CreateColorPicker({ Name = "Distance Color", CurrentValue = Color3.fromRGB(255, 255, 255), Callback = function(c) espSettings.DistanceColor = c end }, "ESP_Distance_Color")
-EspBox:CreateToggle({ Name = "WeaponESP", CurrentValue = false, Style = 2, Callback = function(v) espSettings.Weapon = v end }, "ESP_Weapon")
-EspBox:CreateColorPicker({ Name = "Weapon Color", CurrentValue = Color3.fromRGB(255, 255, 255), Callback = function(c) espSettings.WeaponColor = c end }, "ESP_Weapon_Color")
-EspBox:CreateToggle({ Name = "AmmoESP", CurrentValue = false, Style = 2, Callback = function(v) espSettings.Ammo = v end }, "ESP_Ammo")
-EspBox:CreateColorPicker({ Name = "Ammo Color", CurrentValue = Color3.fromRGB(255, 255, 255), Callback = function(c) espSettings.AmmoColor = c end }, "ESP_Ammo_Color")
-EspBox:CreateToggle({ Name = "RankESP", CurrentValue = false, Style = 2, Callback = function(v) espSettings.Rank = v end }, "ESP_Rank")
-EspBox:CreateToggle({ Name = "KatanaESP", CurrentValue = false, Style = 2, Callback = function(v)
+local espDistBtn = _makeStateButton(EspBox, "DistanceEsp", "ESP_Distance", false, function(v) espSettings.Distance = v; _syncEspMaster() end)
+espDistBtn:AddColorPicker({ Name = "Distance Color", CurrentValue = Color3.fromRGB(255, 255, 255), Callback = function(c) espSettings.DistanceColor = c end }, "ESP_Distance_Color")
+local espWepBtn = _makeStateButton(EspBox, "WeaponESP", "ESP_Weapon", false, function(v) espSettings.Weapon = v; _syncEspMaster() end)
+espWepBtn:AddColorPicker({ Name = "Weapon Color", CurrentValue = Color3.fromRGB(255, 255, 255), Callback = function(c) espSettings.WeaponColor = c end }, "ESP_Weapon_Color")
+local espAmmoBtn = _makeStateButton(EspBox, "AmmoESP", "ESP_Ammo", false, function(v) espSettings.Ammo = v; _syncEspMaster() end)
+espAmmoBtn:AddColorPicker({ Name = "Ammo Color", CurrentValue = Color3.fromRGB(255, 255, 255), Callback = function(c) espSettings.AmmoColor = c end }, "ESP_Ammo_Color")
+_makeStateButton(EspBox, "RankESP", "ESP_Rank", false, function(v) espSettings.Rank = v; _syncEspMaster() end)
+local espKatBtn = _makeStateButton(EspBox, "KatanaESP", "ESP_Katana", false, function(v)
     espSettings.Katana = v
     if v and getgenv()._ALSL_EnsureParticleHook then getgenv()._ALSL_EnsureParticleHook() end
-end }, "ESP_Katana")
-EspBox:CreateColorPicker({ Name = "Katana Color", CurrentValue = Color3.fromRGB(255, 200, 80), Callback = function(c) espSettings.KatanaColor = c end }, "ESP_Katana_Color")
-EspBox:CreateToggle({ Name = "BoneESP", CurrentValue = false, Style = 2, Callback = function(v) espSettings.Bone = v end }, "ESP_Bone")
-EspBox:CreateColorPicker({ Name = "Bone Color", CurrentValue = Color3.fromRGB(255, 255, 255), Callback = function(c) espSettings.BoneColor = c end }, "ESP_Bone_Color")
-EspBox:CreateToggle({ Name = "TracerESP", CurrentValue = false, Style = 2, Callback = function(v) espSettings.Tracer = v end }, "ESP_Tracer")
-EspBox:CreateColorPicker({ Name = "Tracer Color", CurrentValue = Color3.fromRGB(255, 255, 255), Callback = function(c) espSettings.TracerColor = c end }, "ESP_Tracer_Color")
-EspBox:CreateToggle({ Name = "NameESP", CurrentValue = false, Style = 2, Callback = function(v) espSettings.Name = v end }, "ESP_Name")
-EspBox:CreateColorPicker({ Name = "Name Color", CurrentValue = Color3.fromRGB(255, 255, 255), Callback = function(c) espSettings.NameColor = c end }, "ESP_Name_Color")
+    _syncEspMaster()
+end)
+espKatBtn:AddColorPicker({ Name = "Katana Color", CurrentValue = Color3.fromRGB(255, 200, 80), Callback = function(c) espSettings.KatanaColor = c end }, "ESP_Katana_Color")
+local espBoneBtn = _makeStateButton(EspBox, "BoneESP", "ESP_Bone", false, function(v) espSettings.Bone = v; _syncEspMaster() end)
+espBoneBtn:AddColorPicker({ Name = "Bone Color", CurrentValue = Color3.fromRGB(255, 255, 255), Callback = function(c) espSettings.BoneColor = c end }, "ESP_Bone_Color")
+local espTrBtn = _makeStateButton(EspBox, "TracerESP", "ESP_Tracer", false, function(v) espSettings.Tracer = v; _syncEspMaster() end)
+espTrBtn:AddColorPicker({ Name = "Tracer Color", CurrentValue = Color3.fromRGB(255, 255, 255), Callback = function(c) espSettings.TracerColor = c end }, "ESP_Tracer_Color")
+local espNameBtn = _makeStateButton(EspBox, "NameESP", "ESP_Name", false, function(v) espSettings.Name = v; _syncEspMaster() end)
+espNameBtn:AddColorPicker({ Name = "Name Color", CurrentValue = Color3.fromRGB(255, 255, 255), Callback = function(c) espSettings.NameColor = c end }, "ESP_Name_Color")
 
 local TeamEspBox = EspTab:CreateGroupbox({ Name = "Team ESP", Column = 2 }, "VIS_TeamESP")
-TeamEspBox:CreateToggle({ Name = "Enabled", CurrentValue = false, Style = 2, Callback = function(v)
+local teamEspBtn = _makeStateButton(TeamEspBox, "Team ESP", "TESP_Enabled", false, function(v)
     teamEspSettings.Enabled = v
     if not v then
         for _, c in pairs(teamEspCache) do hidePlayerEspCache(c) end
     end
-end }, "TESP_Enabled")
-TeamEspBox:CreateColorPicker({ Name = "Team Color", CurrentValue = Color3.fromRGB(110, 220, 165), Callback = function(c)
+end)
+teamEspBtn:AddColorPicker({ Name = "Team Color", CurrentValue = Color3.fromRGB(110, 220, 165), Callback = function(c)
     teamEspSettings.BoxColor = c
     teamEspSettings.NameColor = c
     teamEspSettings.TracerColor = c
@@ -2015,8 +2333,15 @@ end)
 
 local ResTab = VisSec:CreateTab({ Name = "Resolution", Columns = 1 }, "ResTab")
 local ResBox = ResTab:CreateGroupbox({ Name = "Resolution", Column = 1 }, "VIS_Res")
-ResBox:CreateToggle({ Name = "Enabled", CurrentValue = false, Style = 2, Callback = function(v) resEnabled = v end }, "RES_Enabled")
 ResBox:CreateSlider({ Name = "Stretch Scale", Range = { 0.3, 1.5 }, Increment = 0.05, CurrentValue = 0.75, Callback = function(v) resRatio = v end }, "RES_Scale")
+ResBox:CreateButton({ Name = "Apply Resolution", Style = 1, Callback = function()
+    resEnabled = true
+    Starlight:Notification({ Title = "Resolution", Content = "Applied stretch scale: " .. tostring(resRatio), Duration = 2.5 })
+end }, "RES_Apply")
+ResBox:CreateButton({ Name = "Reset Resolution", Style = 2, Callback = function()
+    resEnabled = false
+    Starlight:Notification({ Title = "Resolution", Content = "Resolution reset to default.", Duration = 2.5 })
+end }, "RES_Reset")
 
 -- ==================== MISC ====================
 local _setUnlockAllEnabled, _uaRefreshFn
@@ -3293,101 +3618,256 @@ local MiscSec = Window:CreateTabSection("Misc", true)
 local MiscTab = MiscSec:CreateTab({ Name = "Misc", Columns = 2 }, "MiscTab")
 
 local UnlockBox = MiscTab:CreateGroupbox({ Name = "Unlock All", Column = 1 }, "MISC_UnlockAll")
-UnlockBox:CreateToggle({ Name = "Enabled", CurrentValue = false, Style = 2, Callback = function(v) if _setUnlockAllEnabled then _setUnlockAllEnabled(v) end end }, "UA_Enabled")
-UnlockBox:CreateButton({ Name = "Refresh", Style = 2, Callback = function() if _uaRefreshFn then pcall(_uaRefreshFn) end end }, "UA_Refresh")
+UnlockBox:CreateButton({ Name = "Unlock All", Style = 1, Callback = function()
+    if _setUnlockAllEnabled then _setUnlockAllEnabled(true) end
+    Starlight:Notification({ Title = "Unlock All", Content = "Applied Unlock All.", Duration = 2.5 })
+end }, "UA_Apply")
+UnlockBox:CreateButton({ Name = "Refresh", Style = 2, Callback = function()
+    if _uaRefreshFn then pcall(_uaRefreshFn) end
+    Starlight:Notification({ Title = "Unlock All", Content = "Refreshed.", Duration = 2 })
+end }, "UA_Refresh")
 
 local AutoWepBox = MiscTab:CreateGroupbox({ Name = "AutoWepon", Column = 2 }, "MISC_AutoWepon")
-local _awEnabled = false
-local _awSel = { Primary = "None", Secondary = "None", Melee = "None", Utility = "None" }
-local _awDD = {}
-local _awItemLib, _awFighterCtrl, _awDuelCtrl
-local _awRefreshWeapons, _awEnforce
+local _awDisable
+local _awConns = {}
+do
+    local autoLoadoutEnabled = false
+    _awDisable = function() autoLoadoutEnabled = false end
+    local ChosenWeapons = { "None", "None", "None", "None" }
+    local WeaponLists = {}
 
-local function _awGetOwned(slotType)
-    local out = { "None" }
-    if not (_awItemLib and _awItemLib.Items) then return out end
-    for name, item in pairs(_awItemLib.Items) do
-        if type(item) == "table" and item.Slot == slotType then
-            table.insert(out, name)
+    local AutoLoadout_ItemLibrary = nil
+    local AutoLoadout_FighterController = FighterController
+    local AutoLoadout_DuelController = nil
+
+    local function refreshWeapons()
+        _fixId()
+        if not AutoLoadout_ItemLibrary then
+            local Modules = ReplicatedStorage:FindFirstChild("Modules")
+            if Modules and Modules:FindFirstChild("ItemLibrary") then
+                pcall(function() AutoLoadout_ItemLibrary = require(Modules.ItemLibrary) end)
+            end
         end
-    end
-    table.sort(out, function(a, b)
-        if a == "None" then return true end
-        if b == "None" then return false end
-        return a < b
-    end)
-    return out
-end
-
-_awRefreshWeapons = function()
-    if not _awItemLib then
-        pcall(function()
-            local m = ReplicatedStorage:FindFirstChild("Modules")
-            local il = m and m:FindFirstChild("ItemLibrary")
-            if il then _awItemLib = require(il) end
-        end)
-    end
-    for slot, dd in pairs(_awDD) do
-        if dd and dd.Refresh then
-            pcall(dd.Refresh, dd, _awGetOwned(slot))
-        elseif dd and dd.Set then
-            pcall(dd.Set, dd, _awGetOwned(slot))
+        if not AutoLoadout_FighterController then
+            local ps = lp:FindFirstChild("PlayerScripts")
+            local Controllers = ps and ps:FindFirstChild("Controllers")
+            if Controllers and Controllers:FindFirstChild("FighterController") then
+                pcall(function() AutoLoadout_FighterController = require(Controllers.FighterController) end)
+            end
         end
-    end
-end
+        if not AutoLoadout_DuelController then
+            local ps = lp:FindFirstChild("PlayerScripts")
+            local Controllers = ps and ps:FindFirstChild("Controllers")
+            if Controllers and Controllers:FindFirstChild("DuelController") then
+                pcall(function() AutoLoadout_DuelController = require(Controllers.DuelController) end)
+            end
+        end
+        _fixId()
+        if not AutoLoadout_ItemLibrary then return end
 
-_awEnforce = function()
-    if not _awEnabled then return end
-    pcall(function()
-        local rem = ReplicatedStorage:FindFirstChild("Remotes")
-        local duelRem = rem and rem:FindFirstChild("Duel")
-        local eqRem = duelRem and duelRem:FindFirstChild("EquipItem")
-        if eqRem then
-            for slot, wep in pairs(_awSel) do
-                if wep and wep ~= "None" then
-                    eqRem:FireServer(slot, wep)
+        local localFighter = AutoLoadout_FighterController and AutoLoadout_FighterController.LocalFighter
+        local maxSlots = (localFighter and type(localFighter.GetMaxEquippableWeapons) == "function" and localFighter:GetMaxEquippableWeapons()) or 4
+        for slotIndex = 1, maxSlots do
+            local weapons = {}
+            local classData = AutoLoadout_ItemLibrary.SlotToClass and AutoLoadout_ItemLibrary.SlotToClass[slotIndex]
+            local className = classData and classData.Name
+            if className then
+                local weaponPool = (localFighter and type(localFighter.Get) == "function" and localFighter:Get("WeaponPool")) or {}
+                local filterType = (localFighter and type(localFighter.Get) == "function" and localFighter:Get("WeaponPoolFilterType")) or ""
+                local itemsList = AutoLoadout_ItemLibrary.ItemsAlphabetized or {}
+                for _, itemName in ipairs(itemsList) do
+                    local itemData = AutoLoadout_ItemLibrary.Items and AutoLoadout_ItemLibrary.Items[itemName]
+                    if itemData and itemData.Class == className then
+                        local isBlacklisted = (filterType == "Blacklist") and table.find(weaponPool, itemName)
+                        local canUse = localFighter and type(localFighter.CanUseWeapon) == "function" and localFighter:CanUseWeapon(itemName)
+                        if (canUse or isBlacklisted) or (not localFighter) then
+                            table.insert(weapons, itemName)
+                        end
+                    end
+                end
+            end
+            if #weapons > 0 then
+                WeaponLists[slotIndex] = weapons
+            elseif not WeaponLists[slotIndex] or #WeaponLists[slotIndex] == 0 then
+                WeaponLists[slotIndex] = { "None" }
+            end
+            if ChosenWeapons[slotIndex] == nil or ChosenWeapons[slotIndex] == "None" then
+                if localFighter and WeaponLists[slotIndex] and WeaponLists[slotIndex][1] and WeaponLists[slotIndex][1] ~= "None" then
+                    ChosenWeapons[slotIndex] = WeaponLists[slotIndex][1]
                 end
             end
         end
+        _fixId()
+    end
+
+    local enforceAutoLoadout
+    _makeStateButton(AutoWepBox, "AutoWeapon", "AW_Enabled", false, function(v)
+        autoLoadoutEnabled = v
+        if v and enforceAutoLoadout then enforceAutoLoadout() end
+        Starlight:Notification({ Title = "AutoWeapon", Content = v and "Enabled AutoWeapon." or "Disabled AutoWeapon.", Duration = 2 })
+    end)
+    AutoWepBox:CreateDivider()
+
+    local PriDropObj = AutoWepBox:CreateLabel({ Name = "Primary" }, "AW_PriLbl"):AddDropdown({ Options = { "None" }, CurrentOption = { "None" }, Callback = function(opt)
+        ChosenWeapons[1] = (type(opt) == "table" and opt[1]) or opt or "None"
+    end }, "PriDrop")
+    local SecDropObj = AutoWepBox:CreateLabel({ Name = "Secondary" }, "AW_SecLbl"):AddDropdown({ Options = { "None" }, CurrentOption = { "None" }, Callback = function(opt)
+        ChosenWeapons[2] = (type(opt) == "table" and opt[1]) or opt or "None"
+    end }, "SecDrop")
+    local MelDropObj = AutoWepBox:CreateLabel({ Name = "Melee" }, "AW_MelLbl"):AddDropdown({ Options = { "None" }, CurrentOption = { "None" }, Callback = function(opt)
+        ChosenWeapons[3] = (type(opt) == "table" and opt[1]) or opt or "None"
+    end }, "MelDrop")
+    local UtiDropObj = AutoWepBox:CreateLabel({ Name = "Utility" }, "AW_UtiLbl"):AddDropdown({ Options = { "None" }, CurrentOption = { "None" }, Callback = function(opt)
+        ChosenWeapons[4] = (type(opt) == "table" and opt[1]) or opt or "None"
+    end }, "UtiDrop")
+
+    local dropObjs = { PriDropObj, SecDropObj, MelDropObj, UtiDropObj }
+    local dropIds  = { "PriDrop", "SecDrop", "MelDrop", "UtiDrop" }
+    local _lastWeaponListKey = { "None", "None", "None", "None" }
+
+    local function updateWeaponLabels(force)
+        _fixId()
+        for i = 1, 4 do
+            local drop = dropObjs[i]
+            local list = WeaponLists[i]
+            if drop and list and #list > 0 then
+                local key = table.concat(list, "\0")
+                if force or _lastWeaponListKey[i] ~= key then
+                    _lastWeaponListKey[i] = key
+                    local cfgItem = _cfgItems[dropIds[i]]
+                    local current = cfgItem and cfgItem.get() or ChosenWeapons[i]
+                    local targetVal
+                    if current and current ~= "None" and table.find(list, current) then
+                        targetVal = current
+                    elseif ChosenWeapons[i] and ChosenWeapons[i] ~= "None" and table.find(list, ChosenWeapons[i]) then
+                        targetVal = ChosenWeapons[i]
+                    else
+                        targetVal = list[1]
+                    end
+                    ChosenWeapons[i] = targetVal
+                    if drop.Set then
+                        pcall(drop.Set, drop, { Options = list, CurrentOption = { targetVal } })
+                    end
+                end
+            end
+        end
+    end
+
+    AutoWepBox:CreateButton({ Name = "Refresh Weapons Data", Style = 2, Callback = function()
+        refreshWeapons()
+        updateWeaponLabels(true)
+    end }, "AW_RefreshBtn")
+
+    local lastAutoLoadoutTime = 0
+    local function triggerAutoLoadout()
+        if not autoLoadoutEnabled then return end
+        if os.clock() - lastAutoLoadoutTime < 1 then return end
+        lastAutoLoadoutTime = os.clock()
+
+        local validLoadout = {}
+        local maxSlots = AutoLoadout_FighterController and AutoLoadout_FighterController.LocalFighter and AutoLoadout_FighterController.LocalFighter:GetMaxEquippableWeapons() or 4
+        local index = 1
+        for i = 1, maxSlots do
+            if ChosenWeapons[i] and ChosenWeapons[i] ~= "None" then
+                validLoadout[index] = ChosenWeapons[i]
+                index = index + 1
+            end
+        end
+        if #validLoadout == 0 then return end
+
+        local duel = AutoLoadout_DuelController and AutoLoadout_DuelController:GetDuel(lp)
+        if duel and duel.LocalDueler and duel.LocalDueler:GetStaggeredSpawnsTurn() then
+            pcall(function() ReplicatedStorage.Remotes.Duels.PickWeaponsAheadOfTime:FireServer(validLoadout) end)
+        else
+            pcall(function() ReplicatedStorage.Remotes.Replication.Fighter.PickWeapons:FireServer(validLoadout) end)
+        end
+    end
+
+    local _autoLoadoutEnforced = false
+    enforceAutoLoadout = function()
+        if _autoLoadoutEnforced then return end
+        _autoLoadoutEnforced = true
+        local function hideExpectedUI(guiObj)
+            if not autoLoadoutEnabled then return end
+            local nameStr = string.lower(guiObj.Name)
+            if string.find(nameStr, "pickweapon") or string.find(nameStr, "weaponselect") then
+                task.spawn(function()
+                    if guiObj:IsA("ScreenGui") then
+                        guiObj.Enabled = false
+                        _awConns[#_awConns + 1] = guiObj:GetPropertyChangedSignal("Enabled"):Connect(function()
+                            if autoLoadoutEnabled and guiObj.Enabled then
+                                guiObj.Enabled = false; refreshWeapons(); triggerAutoLoadout()
+                            end
+                        end)
+                    elseif guiObj:IsA("GuiObject") then
+                        guiObj.Visible = false
+                        _awConns[#_awConns + 1] = guiObj:GetPropertyChangedSignal("Visible"):Connect(function()
+                            if autoLoadoutEnabled and guiObj.Visible then
+                                guiObj.Visible = false; refreshWeapons(); triggerAutoLoadout()
+                            end
+                        end)
+                    end
+                end)
+                refreshWeapons()
+                triggerAutoLoadout()
+            end
+        end
+
+        local PlayerGui = lp:WaitForChild("PlayerGui")
+        local function scanTop(guiObj)
+            hideExpectedUI(guiObj)
+            if guiObj:IsA("ScreenGui") then
+                for _, sub in ipairs(guiObj:GetChildren()) do hideExpectedUI(sub) end
+                _awConns[#_awConns + 1] = guiObj.ChildAdded:Connect(hideExpectedUI)
+            end
+        end
+        _awConns[#_awConns + 1] = PlayerGui.ChildAdded:Connect(scanTop)
+        for _, child in ipairs(PlayerGui:GetChildren()) do scanTop(child) end
+
+        local function attachToFighter()
+            if AutoLoadout_FighterController and AutoLoadout_FighterController.LocalFighter and type(AutoLoadout_FighterController.LocalFighter.GetPropertyChangedSignal) == "function" then
+                _awConns[#_awConns + 1] = AutoLoadout_FighterController.LocalFighter:GetPropertyChangedSignal("CanPickWeapons"):Connect(function()
+                    if autoLoadoutEnabled and AutoLoadout_FighterController.LocalFighter:Get("CanPickWeapons") then
+                        refreshWeapons(); triggerAutoLoadout()
+                    end
+                end)
+            end
+        end
+
+        if AutoLoadout_FighterController then
+            attachToFighter()
+            if type(AutoLoadout_FighterController.FighterAdded) == "userdata" then
+                _awConns[#_awConns + 1] = AutoLoadout_FighterController.FighterAdded:Connect(attachToFighter)
+            end
+        end
+    end
+
+    task.delay(1.0, function()
+        local Modules = ReplicatedStorage and (ReplicatedStorage:FindFirstChild("Modules") or ReplicatedStorage:WaitForChild("Modules", 5))
+        local il = Modules and (Modules:FindFirstChild("ItemLibrary") or Modules:WaitForChild("ItemLibrary", 5))
+        if il then pcall(function() AutoLoadout_ItemLibrary = require(il) end) end
+        local playerScripts = lp and (lp:FindFirstChild("PlayerScripts") or lp:WaitForChild("PlayerScripts", 5))
+        local Controllers = playerScripts and (playerScripts:FindFirstChild("Controllers") or playerScripts:WaitForChild("Controllers", 5))
+        if Controllers then
+            local fc = Controllers:FindFirstChild("FighterController") or Controllers:WaitForChild("FighterController", 5)
+            if fc then pcall(function() AutoLoadout_FighterController = require(fc) end) end
+            local dc = Controllers:FindFirstChild("DuelController") or Controllers:WaitForChild("DuelController", 5)
+            if dc then pcall(function() AutoLoadout_DuelController = require(dc) end) end
+        end
+        _fixId()
+        refreshWeapons()
+        updateWeaponLabels(true)
+        if autoLoadoutEnabled and enforceAutoLoadout then enforceAutoLoadout() end
+    end)
+
+    _awConns[#_awConns + 1] = lp.CharacterAdded:Connect(function()
+        task.wait(1.5)
+        if autoLoadoutEnabled then
+            refreshWeapons()
+            triggerAutoLoadout()
+        end
     end)
 end
-
-task.delay(1.0, function()
-    _awRefreshWeapons()
-    if _awEnabled then _awEnforce() end
-end)
-
-lp.CharacterAdded:Connect(function()
-    if _awEnabled then
-        task.wait(1.5)
-        _awEnforce()
-    end
-end)
-
-AutoWepBox:CreateToggle({ Name = "Enabled", CurrentValue = false, Style = 2, Callback = function(v)
-    _awEnabled = v
-    if v then _awEnforce() end
-end }, "AW_Enabled")
-AutoWepBox:CreateDivider()
-_awDD.Primary = AutoWepBox:CreateLabel({ Name = "Primary" }, "AW_PriLbl"):AddDropdown({ Options = { "None" }, CurrentOption = { "None" }, Callback = function(opt)
-    _awSel.Primary = (type(opt) == "table" and opt[1]) or opt or "None"
-    if _awEnabled then _awEnforce() end
-end })
-_awDD.Secondary = AutoWepBox:CreateLabel({ Name = "Secondary" }, "AW_SecLbl"):AddDropdown({ Options = { "None" }, CurrentOption = { "None" }, Callback = function(opt)
-    _awSel.Secondary = (type(opt) == "table" and opt[1]) or opt or "None"
-    if _awEnabled then _awEnforce() end
-end })
-_awDD.Melee = AutoWepBox:CreateLabel({ Name = "Melee" }, "AW_MelLbl"):AddDropdown({ Options = { "None" }, CurrentOption = { "None" }, Callback = function(opt)
-    _awSel.Melee = (type(opt) == "table" and opt[1]) or opt or "None"
-    if _awEnabled then _awEnforce() end
-end })
-_awDD.Utility = AutoWepBox:CreateLabel({ Name = "Utility" }, "AW_UtiLbl"):AddDropdown({ Options = { "None" }, CurrentOption = { "None" }, Callback = function(opt)
-    _awSel.Utility = (type(opt) == "table" and opt[1]) or opt or "None"
-    if _awEnabled then _awEnforce() end
-end })
-AutoWepBox:CreateButton({ Name = "Refresh Weapons Data", Style = 2, Callback = function()
-    _awRefreshWeapons()
-end }, "AW_RefreshBtn")
 
 -- ==================== SETTING ====================
 local SetSec = Window:CreateTabSection("Setting", true)
@@ -3411,107 +3891,207 @@ MenuBox:CreateToggle({
     end,
 }, "CFG_ShowKBMenu")
 MenuBox:CreateSlider({ Name = "Menu transparency", Range = { 0, 1 }, Increment = 0.05, CurrentValue = 0.12, Callback = function() end }, "CFG_KBTrans")
-MenuBox:CreateButton({ Name = "Unload UI", Style = 2, Callback = function() Starlight:Destroy() end }, "CFG_Unload")
+MenuBox:CreateButton({ Name = "Unload UI", Style = 2, Callback = function()
+    if getgenv()._KeittyHubSL_Cleanup then getgenv()._KeittyHubSL_Cleanup() else Starlight:Destroy() end
+end }, "CFG_Unload")
 
 local CfgBox = SetTab:CreateGroupbox({ Name = "Configuration", Column = 2 }, "SET_Cfg")
-local cfgName = "default"
-CfgBox:CreateInput({
-    Name = "Config Name",
-    PlaceholderText = "default",
-    Callback = function(v) cfgName = tostring(v or "") end,
-}, "CFG_Name")
-local cfgLbl = CfgBox:CreateLabel({ Name = "Config List" }, "CFG_ListLbl")
-local selectedCfg = "default"
-local _cfgFolder = "KeittyHub_Configs"
-if type(isfolder) == "function" and type(makefolder) == "function" and not isfolder(_cfgFolder) then
-    pcall(makefolder, _cfgFolder)
-end
-local function _cfgPath(name)
-    return _cfgFolder .. "/" .. tostring(name or "default") .. ".json"
-end
-local function _cfgList()
-    local list = {}
-    if type(listfiles) == "function" and type(isfolder) == "function" and isfolder(_cfgFolder) then
-        local ok, files = pcall(listfiles, _cfgFolder)
-        if ok and type(files) == "table" then
-            for _, f in ipairs(files) do
-                local n = tostring(f):match("([^/\\]+)%.json$")
-                if n then table.insert(list, n) end
+local _runAutoLoad
+do
+    local CFG_DIR = "KeittyHub_Configs"
+    local AUTOLOAD_FILE = CFG_DIR .. "/_autoload.txt"
+
+    local function ensureCfgDir()
+        if type(isfolder) == "function" and type(makefolder) == "function" then
+            if not isfolder(CFG_DIR) then pcall(makefolder, CFG_DIR) end
+        end
+    end
+    local function cleanCfgName(s)
+        return tostring(s or ""):gsub("[\\/:*?\"<>|]", ""):match("^%s*(.-)%s*$") or ""
+    end
+    local function cfgPath(name)
+        return CFG_DIR .. "/" .. name .. ".json"
+    end
+    local function listConfigs()
+        local out = {}
+        if type(listfiles) ~= "function" then return out end
+        ensureCfgDir()
+        local ok, files = pcall(listfiles, CFG_DIR)
+        if not ok or type(files) ~= "table" then return out end
+        for _, f in ipairs(files) do
+            local n = tostring(f):match("([^/\\]+)%.json$")
+            if n then out[#out + 1] = n end
+        end
+        table.sort(out)
+        return out
+    end
+    local function getAutoloadName()
+        if type(isfile) ~= "function" or type(readfile) ~= "function" or not isfile(AUTOLOAD_FILE) then return "None" end
+        local ok, txt = pcall(readfile, AUTOLOAD_FILE)
+        if not ok or type(txt) ~= "string" then return "None" end
+        txt = txt:gsub("[\r\n]", ""):match("^%s*(.-)%s*$")
+        return (txt and txt ~= "") and txt or "None"
+    end
+    local function saveConfig(name)
+        name = cleanCfgName(name)
+        if name == "" or type(writefile) ~= "function" then return false end
+        ensureCfgDir()
+        local data = {}
+        for idx, item in pairs(_cfgItems) do
+            local okG, val = pcall(item.get)
+            if okG and val ~= nil then data[idx] = val end
+        end
+        local okE, encoded = pcall(HttpService.JSONEncode, HttpService, data)
+        if not okE or type(encoded) ~= "string" then return false end
+        return pcall(writefile, cfgPath(name), encoded)
+    end
+    local function loadConfig(name)
+        name = cleanCfgName(name)
+        if name == "" or type(isfile) ~= "function" or type(readfile) ~= "function" then return false end
+        local path = cfgPath(name)
+        if not isfile(path) then return false end
+        local okR, raw = pcall(readfile, path)
+        if not okR or type(raw) ~= "string" then return false end
+        local okD, decoded = pcall(HttpService.JSONDecode, HttpService, raw)
+        if not okD or type(decoded) ~= "table" then return false end
+        for pass = 1, 2 do
+            for idx, item in pairs(_cfgItems) do
+                if (pass == 2) == (item.isEnable == true) and decoded[idx] ~= nil then
+                    pcall(item.set, decoded[idx])
+                end
             end
         end
+        return true
     end
-    if #list == 0 then table.insert(list, "default") end
-    return list
-end
-local _cfgDropdown = cfgLbl:AddDropdown({
-    Options = _cfgList(),
-    CurrentOption = { "default" },
-    Callback = function(opt) selectedCfg = (type(opt) == "table" and opt[1]) or opt or "default" end,
-})
-local function _refreshCfgList()
-    if _cfgDropdown and _cfgDropdown.Refresh then pcall(_cfgDropdown.Refresh, _cfgDropdown, _cfgList()) end
-end
-local autoLbl
-CfgBox:CreateButton({ Name = "Create Config", Style = 1, Callback = function()
-    local target = (cfgName ~= "" and cfgName) or "default"
-    if type(writefile) == "function" then
-        pcall(writefile, _cfgPath(target), HttpService:JSONEncode({ AimLock = AimLockSettings, Silent = getgenv().SilentConfig, GunMods = getgenv().RageSettings }))
-        _refreshCfgList()
-    end
-end }, "CFG_Create")
-CfgBox:CreateButton({ Name = "Save Config", Style = 2, Callback = function()
-    local target = (cfgName ~= "" and cfgName) or selectedCfg or "default"
-    if type(writefile) == "function" then
-        pcall(writefile, _cfgPath(target), HttpService:JSONEncode({ AimLock = AimLockSettings, Silent = getgenv().SilentConfig, GunMods = getgenv().RageSettings }))
-        _refreshCfgList()
-    end
-end }, "CFG_Save")
-CfgBox:CreateButton({ Name = "Load Config", Style = 2, Callback = function()
-    local target = (cfgName ~= "" and cfgName) or selectedCfg or "default"
-    if type(isfile) == "function" and type(readfile) == "function" and isfile(_cfgPath(target)) then
-        local ok, raw = pcall(readfile, _cfgPath(target))
-        if ok and raw then
-            local ok2, data = pcall(HttpService.JSONDecode, HttpService, raw)
-            if ok2 and type(data) == "table" then
-                if type(data.AimLock) == "table" then for k, v in pairs(data.AimLock) do if type(v) ~= "table" then AimLockSettings[k] = v end end end
-                if type(data.Silent) == "table" then for k, v in pairs(data.Silent) do getgenv().SilentConfig[k] = v end end
-                if type(data.GunMods) == "table" then for k, v in pairs(data.GunMods) do getgenv().RageSettings[k] = v end end
-            end
+
+    local cfgInputName = ""
+    local selectedConfig = nil
+    local suppressList = false
+
+    CfgBox:CreateInput({
+        Name = "Config Name",
+        CurrentValue = "",
+        PlaceholderText = "default",
+        RemoveTextAfterFocusLost = false,
+        RemoveTextOnFocus = false,
+        Enter = false,
+        Callback = function(v) cfgInputName = tostring(v or "") end,
+    }, "CFG_Name")
+
+    local cfgLbl = CfgBox:CreateLabel({ Name = "Config List" }, "CFG_ListLbl")
+    local initList = listConfigs()
+    local initOpts = (#initList > 0) and initList or { "None" }
+    selectedConfig = (#initList > 0) and initList[1] or nil
+
+    local cfgListDD = cfgLbl:AddDropdown({
+        Options = initOpts,
+        CurrentOption = { initOpts[1] },
+        MultipleOptions = false,
+        Callback = function(opt)
+            if suppressList then return end
+            local pick = (type(opt) == "table" and opt[1]) or opt
+            selectedConfig = (pick and pick ~= "None") and pick or nil
+        end,
+    }, "CFG_List")
+
+    local function refreshList(selectName)
+        local items = listConfigs()
+        local opts = (#items > 0) and items or { "None" }
+        local pick = (selectName and table.find(items, selectName)) and selectName or ((#items > 0) and items[1] or "None")
+        selectedConfig = (pick ~= "None") and pick or nil
+        if cfgListDD and cfgListDD.Set then
+            suppressList = true
+            pcall(cfgListDD.Set, cfgListDD, { Options = opts, CurrentOption = { pick } })
+            suppressList = false
         end
     end
-end }, "CFG_Load")
-CfgBox:CreateButton({ Name = "Delete Config", Style = 2, Callback = function()
-    local target = (cfgName ~= "" and cfgName) or selectedCfg or "default"
-    if type(delfile) == "function" and type(isfile) == "function" and isfile(_cfgPath(target)) then
-        pcall(delfile, _cfgPath(target))
-        _refreshCfgList()
+
+    local autoLbl = nil
+    local function setAutoLabel(name)
+        local text = "Current Autoload: " .. tostring((name and name ~= "") and name or "None")
+        if autoLbl and autoLbl.Set then pcall(autoLbl.Set, autoLbl, { Name = text }) end
     end
-end }, "CFG_Delete")
-CfgBox:CreateButton({
-    Name = "Set as Autoload",
-    Style = 2,
-    Callback = function()
-        local target = (cfgName ~= "" and cfgName) or selectedCfg or "default"
-        if type(writefile) == "function" then pcall(writefile, _cfgFolder .. "/_autoload.txt", target) end
-        if autoLbl then autoLbl:Set({ Name = "Current Autoload: " .. target }) end
-    end,
-}, "CFG_SetAuto")
-CfgBox:CreateButton({
-    Name = "Remove Autoload",
-    Style = 2,
-    Callback = function()
-        if type(delfile) == "function" and type(isfile) == "function" and isfile(_cfgFolder .. "/_autoload.txt") then
-            pcall(delfile, _cfgFolder .. "/_autoload.txt")
+
+    CfgBox:CreateButton({ Name = "Create Config", Style = 1, Callback = function()
+        local target = cleanCfgName(cfgInputName)
+        if target == "" then target = "default" end
+        if saveConfig(target) then
+            refreshList(target)
+            Starlight:Notification({ Title = "Config Created", Content = "Created config: " .. target, Duration = 3 })
+        else
+            Starlight:Notification({ Title = "Config Error", Content = "Failed to create config: " .. target, Duration = 3 })
         end
-        if autoLbl then autoLbl:Set({ Name = "Current Autoload: None" }) end
-    end,
-}, "CFG_RemAuto")
-autoLbl = CfgBox:CreateLabel({ Name = "Current Autoload: None" }, "CFG_AutoLbl")
+    end }, "CFG_Create")
+
+    CfgBox:CreateButton({ Name = "Save Config", Style = 2, Callback = function()
+        local target = selectedConfig or cleanCfgName(cfgInputName)
+        if target == "" then target = "default" end
+        if saveConfig(target) then
+            refreshList(target)
+            Starlight:Notification({ Title = "Config Saved", Content = "Saved config: " .. target, Duration = 3 })
+        else
+            Starlight:Notification({ Title = "Config Error", Content = "Failed to save config: " .. target, Duration = 3 })
+        end
+    end }, "CFG_Save")
+
+    CfgBox:CreateButton({ Name = "Load Config", Style = 2, Callback = function()
+        local target = selectedConfig or cleanCfgName(cfgInputName)
+        if target and target ~= "" and loadConfig(target) then
+            Starlight:Notification({ Title = "Config Loaded", Content = "Loaded config: " .. target, Duration = 3 })
+        else
+            Starlight:Notification({ Title = "Config Error", Content = "Failed to load config.", Duration = 3 })
+        end
+    end }, "CFG_Load")
+
+    CfgBox:CreateButton({ Name = "Delete Config", Style = 2, Callback = function()
+        local target = selectedConfig or cleanCfgName(cfgInputName)
+        if target and target ~= "" and type(delfile) == "function" and type(isfile) == "function" then
+            local p = cfgPath(target)
+            if isfile(p) then pcall(delfile, p) end
+            refreshList(nil)
+            Starlight:Notification({ Title = "Config Deleted", Content = "Deleted config: " .. target, Duration = 3 })
+        end
+    end }, "CFG_Delete")
+
+    CfgBox:CreateButton({ Name = "Set as Autoload", Style = 2, Callback = function()
+        local target = selectedConfig or cleanCfgName(cfgInputName)
+        if not target or target == "" then return end
+        ensureCfgDir()
+        if type(writefile) == "function" and pcall(writefile, AUTOLOAD_FILE, target) then
+            setAutoLabel(target)
+            Starlight:Notification({ Title = "Autoload Set", Content = "Autoload set to: " .. target, Duration = 3 })
+        end
+    end }, "CFG_SetAuto")
+
+    CfgBox:CreateButton({ Name = "Remove Autoload", Style = 2, Callback = function()
+        if type(delfile) == "function" and type(isfile) == "function" and isfile(AUTOLOAD_FILE) then
+            pcall(delfile, AUTOLOAD_FILE)
+        end
+        setAutoLabel("None")
+        Starlight:Notification({ Title = "Autoload Removed", Content = "Autoload cleared.", Duration = 3 })
+    end }, "CFG_RemAuto")
+
+    local initAuto = getAutoloadName()
+    autoLbl = CfgBox:CreateLabel({ Name = "Current Autoload: " .. initAuto }, "CFG_AutoLbl")
+
+    _runAutoLoad = function()
+        local a = getAutoloadName()
+        if a and a ~= "None" and loadConfig(a) then
+            Starlight:Notification({ Title = "Autoload", Content = "Auto-loaded config: " .. a, Duration = 3 })
+        end
+    end
+end
+
+if _runAutoLoad then
+    task.defer(_runAutoLoad)
+end
 
 getgenv()._KeittyHubSL_Cleanup = function()
     if getgenv().SilentConfig then getgenv().SilentConfig.Enabled = false end
     if getgenv().RageSettings then getgenv().RageSettings.Enabled = false end
     if _gmRestoreWeaponStats then pcall(_gmRestoreWeaponStats) end
+    if _awDisable then pcall(_awDisable) end
+    if _awConns then for _, c in ipairs(_awConns) do pcall(function() c:Disconnect() end) end end
     if _movCleanup then pcall(_movCleanup) end
     if _uaCleanup then pcall(_uaCleanup) end
     if espSettings then espSettings.MasterEnabled = false end
