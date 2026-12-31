@@ -2319,11 +2319,12 @@ do
         stage.ZIndex = 21
         stage.Parent = pv
 
-        -- 3D ViewportFrame Model (rotating character)
+        -- 3D ViewportFrame Model (exact fit inside ESP box, camera-orbit rotation)
         local vpFrame = Instance.new("ViewportFrame")
         vpFrame.Name = "ModelViewport"
         vpFrame.BackgroundTransparency = 1
-        vpFrame.Size = UDim2.fromScale(1, 1)
+        vpFrame.Position = UDim2.fromOffset(35, 44)
+        vpFrame.Size = UDim2.fromOffset(140, 176)
         vpFrame.Ambient = Color3.fromRGB(165, 170, 185)
         vpFrame.LightColor = Color3.fromRGB(245, 248, 255)
         vpFrame.LightDirection = Vector3.new(-1, -1, -1)
@@ -2334,13 +2335,14 @@ do
         worldMdl.Parent = vpFrame
 
         local vpCam = Instance.new("Camera")
-        vpCam.FieldOfView = 38
-        vpCam.CFrame = CFrame.lookAt(Vector3.new(0, 2.5, 8.2), Vector3.new(0, 2.2, 0))
+        vpCam.FieldOfView = 35
+        vpCam.CFrame = CFrame.lookAt(Vector3.new(0, 0.2, 10.5), Vector3.new(0, 0, 0))
         vpCam.Parent = vpFrame
         vpFrame.CurrentCamera = vpCam
 
         local pvModel = nil
-        local pvBaseCF = CFrame.new(0, 2.5, 0)
+        local pvCenter = Vector3.new(0, 0, 0)
+        local pvCamDist = 10.5
         local pvAngle = 0
 
         local function buildFallback3D()
@@ -2372,28 +2374,33 @@ do
             end)
             local mdl = (ok and rig and rig:IsA("Model")) and rig or buildFallback3D()
             for _, d in ipairs(mdl:GetDescendants()) do
-                if d:IsA("BasePart") then
-                    d.Anchored = true
-                    d.CanCollide = false
-                elseif d:IsA("Script") or d:IsA("LocalScript") then
+                if d:IsA("Script") or d:IsA("LocalScript") then
                     d:Destroy()
+                elseif d:IsA("BasePart") then
+                    d.CanCollide = false
                 end
             end
-            local _, sz = mdl:GetBoundingBox()
             local hrp = mdl:FindFirstChild("HumanoidRootPart") or mdl.PrimaryPart or mdl:FindFirstChildWhichIsA("BasePart")
-            if hrp then mdl.PrimaryPart = hrp end
-            pvBaseCF = CFrame.new(0, (sz and sz.Y * 0.48) or 2.5, 0)
-            pcall(function() mdl:PivotTo(pvBaseCF) end)
+            if hrp then
+                mdl.PrimaryPart = hrp
+                hrp.Anchored = true
+            end
             mdl.Parent = worldMdl
+            task.wait(0.05)
+            local bbCF, bbSize = mdl:GetBoundingBox()
+            pvCenter = bbCF.Position
+            local h = math.max(bbSize.Y, 4.5)
+            local halfFov = math.rad(vpCam.FieldOfView * 0.5)
+            pvCamDist = (h * 0.58) / math.tan(halfFov)
+            vpCam.CFrame = CFrame.lookAt(pvCenter + Vector3.new(0, 0.15, pvCamDist), pvCenter)
             pvModel = mdl
         end)
 
         _espPreviewConns[#_espPreviewConns + 1] = RunService.RenderStepped:Connect(function(dt)
             if not (pv and pv.Visible and pvModel and pvModel.Parent) then return end
             pvAngle = (pvAngle + dt * 1.15) % (math.pi * 2)
-            pcall(function()
-                pvModel:PivotTo(pvBaseCF * CFrame.Angles(0, pvAngle, 0))
-            end)
+            local camPos = pvCenter + Vector3.new(math.sin(pvAngle) * pvCamDist, 0.15, math.cos(pvAngle) * pvCamDist)
+            vpCam.CFrame = CFrame.lookAt(camPos, pvCenter)
         end)
 
         -- Box Fill / Image Fill
@@ -2632,6 +2639,20 @@ local espTrChk = EspBox:CreateCheckbox({ Name = "TracerESP", CurrentValue = fals
 espTrChk:AddColorPicker({ Name = "Tracer Color", CurrentValue = Color3.fromRGB(255, 255, 255), Callback = function(c) espSettings.TracerColor = c; _updateEspPreview() end }, "ESP_Tracer_Color")
 local espNameChk = EspBox:CreateCheckbox({ Name = "NameESP", CurrentValue = false, Callback = function(v) espSettings.Name = v; _syncEspMaster() end }, "ESP_Name")
 espNameChk:AddColorPicker({ Name = "Name Color", CurrentValue = Color3.fromRGB(255, 255, 255), Callback = function(c) espSettings.NameColor = c; _updateEspPreview() end }, "ESP_Name_Color")
+espNameChk:AddColorPicker({ Name = "Text Stroke", CurrentValue = Color3.fromRGB(0, 0, 0), Callback = function(c) espSettings.TextStrokeColor = c; _updateEspPreview() end }, "ESP_TextStroke_Color")
+EspBox:CreateCheckbox({ Name = "Team Check", CurrentValue = false, Callback = function(v) getgenv().ESPSettings_TeamCheck = v end }, "ESP_TeamCheck")
+local wallEspChk = EspBox:CreateCheckbox({ Name = "Wall ESP", CurrentValue = false, Callback = function(v)
+    espSettings.WallESP = v
+    if not v then
+        for _, p in pairs(Players:GetPlayers()) do clearHighlight(p) end
+    end
+    _syncEspMaster()
+end }, "WallESP_Enabled")
+wallEspChk:AddColorPicker({ Name = "Wall Color", CurrentValue = Color3.fromRGB(255, 80, 80), Callback = function(c) espSettings.WallESPColor = c end }, "WallESP_WallColor")
+wallEspChk:AddColorPicker({ Name = "No-Wall Color", CurrentValue = Color3.fromRGB(80, 255, 80), Callback = function(c) espSettings.WallESPNoWallColor = c end }, "WallESP_NoWallColor")
+EspBox:CreateSlider({ Name = "Wall ESP Transparency", Range = { 0, 100 }, Increment = 1, CurrentValue = 50, Suffix = "%", Callback = function(v)
+    espSettings.WallESPTransparency = v / 100
+end }, "WallESP_Transparency")
 
 local TeamEspBox = EspTab:CreateGroupbox({ Name = "Team ESP", Column = 2 }, "VIS_TeamESP")
 local teamEspChk = TeamEspBox:CreateCheckbox({ Name = "Team ESP", CurrentValue = false, Callback = function(v)
@@ -2647,6 +2668,18 @@ teamEspChk:AddColorPicker({ Name = "Team Color", CurrentValue = Color3.fromRGB(1
     teamEspSettings.TracerColor = c
     _updateEspPreview()
 end }, "TESP_Color")
+local tBoxChk = TeamEspBox:CreateCheckbox({ Name = "Team Box", CurrentValue = true, Callback = function(v) teamEspSettings.Box = v; _updateEspPreview() end }, "TESP_Box")
+tBoxChk:AddColorPicker({ Name = "Team Box Color", CurrentValue = Color3.fromRGB(0, 200, 255), Callback = function(c) teamEspSettings.BoxColor = c; _updateEspPreview() end }, "TESP_Box_Color")
+TeamEspBox:CreateLabel({ Name = "Team Box Type" }, "TESP_BoxTypeLbl"):AddDropdown({ Options = { "Full", "Corner" }, CurrentOption = { "Full" }, Callback = function(opt)
+    teamEspSettings.BoxType = (type(opt) == "table" and opt[1]) or opt or "Full"
+end }, "TESP_BoxType")
+local tNameChk = TeamEspBox:CreateCheckbox({ Name = "Team Name", CurrentValue = true, Callback = function(v) teamEspSettings.Name = v; _updateEspPreview() end }, "TESP_Name")
+tNameChk:AddColorPicker({ Name = "Team Name Color", CurrentValue = Color3.fromRGB(0, 200, 255), Callback = function(c) teamEspSettings.NameColor = c; _updateEspPreview() end }, "TESP_Name_Color")
+tNameChk:AddColorPicker({ Name = "Team Text Stroke", CurrentValue = Color3.fromRGB(0, 0, 0), Callback = function(c) teamEspSettings.TextStrokeColor = c end }, "TESP_Stroke_Color")
+local tHpChk = TeamEspBox:CreateCheckbox({ Name = "Team HP Bar", CurrentValue = false, Callback = function(v) teamEspSettings.HP = v; _updateEspPreview() end }, "TESP_HP")
+tHpChk:AddColorPicker({ Name = "Team HP Color", CurrentValue = Color3.fromRGB(50, 255, 50), Callback = function(c) teamEspSettings.HPColor = c end }, "TESP_HP_Color")
+local tTrChk = TeamEspBox:CreateCheckbox({ Name = "Team Tracer", CurrentValue = false, Callback = function(v) teamEspSettings.Tracer = v; _updateEspPreview() end }, "TESP_Tracer")
+tTrChk:AddColorPicker({ Name = "Team Tracer Color", CurrentValue = Color3.fromRGB(0, 200, 255), Callback = function(c) teamEspSettings.TracerColor = c end }, "TESP_Tracer_Color")
 
 -- 2. Resolution
 local resEnabled = false
