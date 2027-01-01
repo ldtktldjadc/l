@@ -2696,6 +2696,496 @@ local ResBox = ResTab:CreateGroupbox({ Name = "Resolution", Column = 1 }, "VIS_R
 ResBox:CreateCheckbox({ Name = "Stretch Resolution", CurrentValue = false, Callback = function(v) resEnabled = v end }, "RES_Enabled")
 ResBox:CreateSlider({ Name = "Stretch Scale", Range = { 0.3, 1.5 }, Increment = 0.05, CurrentValue = 0.75, Callback = function(v) resRatio = v end }, "RES_Scale")
 
+-- 3. Custom Crosshair (Ultra-Customizable + Conditional Controls)
+local _chCleanup = nil
+do
+    local CH = {
+        Enabled = false,
+        HideCursor = false,
+        PosMode = "ScreenCenter",
+        FollowSmooth = 12,
+        OffsetX = 0,
+        OffsetY = 0,
+        Shape = "Cross", -- Cross, T-Shape, X-Shape, Circle, Dot Only, Bracket
+        Length = 12,
+        Thickness = 2,
+        Gap = 5,
+        Transparency = 0,
+        CornerRadius = 0,
+        Color = Color3.fromRGB(190, 155, 255),
+
+        CenterDot = true,
+        DotColor = Color3.fromRGB(255, 255, 255),
+        DotSize = 3,
+        DotShape = "Circle",
+        DotOutline = true,
+
+        Outline = true,
+        OutlineColor = Color3.fromRGB(0, 0, 0),
+        OutlineThickness = 1,
+        OutlineTransparency = 0.15,
+
+        OuterRing = false,
+        RingColor = Color3.fromRGB(125, 200, 230),
+        RingRadius = 22,
+        RingThickness = 1.5,
+        RingTransparency = 0.2,
+
+        Rotate = false,
+        RotateSpeed = 120,
+        RotateMode = "Linear", -- Linear, Ease, Reverse, Pendulum
+        PendulumAngle = 90,
+
+        PulseGap = false,
+        PulseSpeed = 6,
+        PulseAmount = 6,
+
+        DynamicSpread = false,
+        MoveSpread = 8,
+        ShootSpread = 12,
+        RecoverySpeed = 10,
+
+        ColorMode = "Static", -- Static, Rainbow, Gradient, PulseColor, EnemyColor
+        RainbowSpeed = 0.4,
+        RainbowSat = 0.85,
+        Color2 = Color3.fromRGB(125, 200, 230),
+        ColorPulseSpeed = 3,
+        EnemyColor = Color3.fromRGB(255, 65, 85),
+
+        ShowText = false,
+        TextContent = "KeittyHub",
+        TextColor = Color3.fromRGB(240, 240, 255),
+        TextSize = 12,
+        TextOffsetY = 26,
+        TextRainbow = false,
+    }
+
+    local chGui = Instance.new("ScreenGui")
+    chGui.Name = "KeittyHub_Crosshair_Gui"
+    chGui.ResetOnSpawn = false
+    chGui.IgnoreGuiInset = true
+    chGui.DisplayOrder = 999998
+    pcall(function() chGui.Parent = (gethui and gethui()) or CoreGui end)
+    if not chGui.Parent then chGui.Parent = lp:WaitForChild("PlayerGui") end
+
+    local chRoot = Instance.new("Frame")
+    chRoot.Name = "CH_Root"
+    chRoot.AnchorPoint = Vector2.new(0.5, 0.5)
+    chRoot.BackgroundTransparency = 1
+    chRoot.Size = UDim2.fromOffset(0, 0)
+    chRoot.Visible = false
+    chRoot.Parent = chGui
+
+    local chSpin = Instance.new("Frame")
+    chSpin.Name = "CH_Spin"
+    chSpin.AnchorPoint = Vector2.new(0.5, 0.5)
+    chSpin.Position = UDim2.fromScale(0.5, 0.5)
+    chSpin.BackgroundTransparency = 1
+    chSpin.Size = UDim2.fromOffset(0, 0)
+    chSpin.Parent = chRoot
+
+    local arms = {}
+    for i = 1, 4 do
+        local f = Instance.new("Frame")
+        f.Name = "Arm_" .. i
+        f.AnchorPoint = Vector2.new(0.5, 0.5)
+        f.BorderSizePixel = 0
+        f.ZIndex = 5
+        f.Parent = chSpin
+        local c = Instance.new("UICorner"); c.Parent = f
+        local st = Instance.new("UIStroke"); st.ApplyStrokeMode = Enum.ApplyStrokeMode.Border; st.Parent = f
+        local gr = Instance.new("UIGradient"); gr.Enabled = false; gr.Parent = f
+        arms[i] = { Frame = f, Corner = c, Stroke = st, Grad = gr }
+    end
+
+    local chCircle = Instance.new("Frame")
+    chCircle.AnchorPoint = Vector2.new(0.5, 0.5)
+    chCircle.Position = UDim2.fromScale(0.5, 0.5)
+    chCircle.BackgroundTransparency = 1
+    chCircle.Visible = false
+    chCircle.ZIndex = 5
+    chCircle.Parent = chSpin
+    local chCircleCorner = Instance.new("UICorner"); chCircleCorner.CornerRadius = UDim.new(1, 0); chCircleCorner.Parent = chCircle
+    local chCircleStroke = Instance.new("UIStroke"); chCircleStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border; chCircleStroke.Parent = chCircle
+    local chCircleGrad = Instance.new("UIGradient"); chCircleGrad.Enabled = false; chCircleGrad.Parent = chCircleStroke
+
+    local chDot = Instance.new("Frame")
+    chDot.AnchorPoint = Vector2.new(0.5, 0.5)
+    chDot.Position = UDim2.fromScale(0.5, 0.5)
+    chDot.BorderSizePixel = 0
+    chDot.ZIndex = 6
+    chDot.Parent = chRoot
+    local chDotCorner = Instance.new("UICorner"); chDotCorner.Parent = chDot
+    local chDotStroke = Instance.new("UIStroke"); chDotStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border; chDotStroke.Parent = chDot
+
+    local chRing = Instance.new("Frame")
+    chRing.AnchorPoint = Vector2.new(0.5, 0.5)
+    chRing.Position = UDim2.fromScale(0.5, 0.5)
+    chRing.BackgroundTransparency = 1
+    chRing.Visible = false
+    chRing.ZIndex = 4
+    chRing.Parent = chRoot
+    local chRingCorner = Instance.new("UICorner"); chRingCorner.CornerRadius = UDim.new(1, 0); chRingCorner.Parent = chRing
+    local chRingStroke = Instance.new("UIStroke"); chRingStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border; chRingStroke.Parent = chRing
+
+    local chText = Instance.new("TextLabel")
+    chText.AnchorPoint = Vector2.new(0.5, 0)
+    chText.BackgroundTransparency = 1
+    chText.Size = UDim2.fromOffset(220, 24)
+    chText.Font = Enum.Font.GothamBold
+    chText.TextStrokeTransparency = 0.25
+    chText.Visible = false
+    chText.ZIndex = 6
+    chText.Parent = chRoot
+
+    local curShootSpread = 0
+    local curPos = Vector2.new(0, 0)
+    local curAngle = 0
+    local chConns = {}
+
+    chConns[#chConns + 1] = UserInputService.InputBegan:Connect(function(inp, gp)
+        if gp then return end
+        if CH.Enabled and CH.DynamicSpread and inp.UserInputType == Enum.UserInputType.MouseButton1 then
+            curShootSpread = math.min(curShootSpread + CH.ShootSpread, CH.ShootSpread * 2.5)
+        end
+    end)
+
+    local function isCrosshairOnEnemy(pos2d, cam)
+        if not (cam and FighterController and type(FighterController.Objects) == "table") then return false end
+        for _, fighter in pairs(FighterController.Objects) do
+            if fighter ~= FighterController.LocalFighter and fighter.Entity and (getHealth(fighter.Entity) > 0) and isEnemy(fighter.Player, AimLockSettings.TeamCheck) then
+                local mdl = fighter.Entity.Model
+                local hrp = mdl and mdl:FindFirstChild("HumanoidRootPart")
+                if hrp then
+                    local sp, on = cam:WorldToViewportPoint(hrp.Position)
+                    if on and sp.Z > 0 and (Vector2.new(sp.X, sp.Y) - pos2d).Magnitude <= 32 then
+                        return true
+                    end
+                end
+            end
+        end
+        return false
+    end
+
+    local _chPrevCursorHide = false
+    chConns[#chConns + 1] = RunService.RenderStepped:Connect(function(dt)
+        if not CH.Enabled then
+            if chRoot.Visible then chRoot.Visible = false end
+            if _chPrevCursorHide then
+                _chPrevCursorHide = false
+                pcall(function() UserInputService.MouseIconEnabled = true end)
+            end
+            return
+        end
+        if CH.HideCursor then
+            _chPrevCursorHide = true
+            pcall(function() UserInputService.MouseIconEnabled = false end)
+        elseif _chPrevCursorHide then
+            _chPrevCursorHide = false
+            pcall(function() UserInputService.MouseIconEnabled = true end)
+        end
+
+        local cam = workspace.CurrentCamera
+        if not cam then return end
+        chRoot.Visible = true
+
+        local targetPos
+        if CH.PosMode == "Mouse" then
+            targetPos = UserInputService:GetMouseLocation()
+        elseif CH.PosMode == "FollowEnemy" then
+            targetPos = getFollowEnemyScreenPos(cam)
+        else
+            targetPos = cam.ViewportSize / 2
+        end
+        targetPos = targetPos + Vector2.new(CH.OffsetX, CH.OffsetY)
+        if CH.PosMode == "FollowEnemy" and curPos.Magnitude > 0 then
+            local alpha = math.clamp(dt * CH.FollowSmooth, 0.05, 1)
+            curPos = curPos:Lerp(targetPos, alpha)
+        else
+            curPos = targetPos
+        end
+        chRoot.Position = UDim2.fromOffset(curPos.X, curPos.Y)
+
+        -- Dynamic + Pulse gap
+        local dynAdd = 0
+        if CH.DynamicSpread then
+            curShootSpread = math.max(0, curShootSpread - dt * CH.RecoverySpeed * 2.5)
+            local ch = lp.Character
+            local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
+            local moveSpd = hrp and Vector2.new(hrp.AssemblyLinearVelocity.X, hrp.AssemblyLinearVelocity.Z).Magnitude or 0
+            dynAdd = math.clamp(moveSpd / 16, 0, 1.5) * CH.MoveSpread + curShootSpread
+        else
+            curShootSpread = 0
+        end
+        local pulseAdd = CH.PulseGap and (math.sin(tick() * CH.PulseSpeed) * CH.PulseAmount) or 0
+        local gap = math.max(0, CH.Gap + dynAdd + pulseAdd)
+
+        -- Rotation
+        local baseRot = (CH.Shape == "X-Shape") and 45 or 0
+        if CH.Rotate then
+            if CH.RotateMode == "Reverse" then
+                curAngle = (curAngle - dt * CH.RotateSpeed) % 360
+            elseif CH.RotateMode == "Ease" then
+                local spd = CH.RotateSpeed * (0.45 + 0.55 * math.abs(math.sin(tick() * 2.2)))
+                curAngle = (curAngle + dt * spd) % 360
+            elseif CH.RotateMode == "Pendulum" then
+                curAngle = math.sin(tick() * (CH.RotateSpeed / 40)) * CH.PendulumAngle
+            else
+                curAngle = (curAngle + dt * CH.RotateSpeed) % 360
+            end
+        else
+            curAngle = 0
+        end
+        chSpin.Rotation = baseRot + curAngle
+
+        -- Color calculation
+        local mainCol = CH.Color
+        local useGrad = false
+        local gradSeq = nil
+        if CH.ColorMode == "Rainbow" then
+            mainCol = Color3.fromHSV((tick() * CH.RainbowSpeed) % 1, CH.RainbowSat, 1)
+        elseif CH.ColorMode == "Gradient" then
+            useGrad = true
+            gradSeq = ColorSequence.new({ ColorSequenceKeypoint.new(0, CH.Color), ColorSequenceKeypoint.new(1, CH.Color2) })
+        elseif CH.ColorMode == "PulseColor" then
+            local t = 0.5 + 0.5 * math.sin(tick() * CH.ColorPulseSpeed)
+            mainCol = CH.Color:Lerp(CH.Color2, t)
+        elseif CH.ColorMode == "EnemyColor" then
+            if isCrosshairOnEnemy(curPos, cam) then
+                mainCol = CH.EnemyColor
+            end
+        end
+
+        -- Shape rendering
+        local len, th, trans, rad = CH.Length, CH.Thickness, CH.Transparency, CH.CornerRadius
+        local shape = CH.Shape
+        local isCircleShape = (shape == "Circle")
+        local isDotOnly = (shape == "Dot Only")
+
+        chCircle.Visible = isCircleShape
+        if isCircleShape then
+            local d = math.max(4, (gap + len) * 2)
+            chCircle.Size = UDim2.fromOffset(d, d)
+            chCircleStroke.Thickness = th
+            chCircleStroke.Transparency = trans
+            if useGrad and gradSeq then
+                chCircleStroke.Color = Color3.new(1, 1, 1)
+                chCircleGrad.Enabled = true
+                chCircleGrad.Color = gradSeq
+                chCircleGrad.Rotation = (tick() * 80) % 360
+            else
+                chCircleStroke.Color = mainCol
+                chCircleGrad.Enabled = false
+            end
+        end
+
+        local dist = gap + (len * 0.5)
+        local armCfg
+        if shape == "Bracket" then
+            armCfg = {
+                { vis = true,  x = -dist, y = 0, w = th,  h = len * 1.6 },
+                { vis = true,  x =  dist, y = 0, w = th,  h = len * 1.6 },
+                { vis = false, x = 0,     y = 0, w = 0,   h = 0 },
+                { vis = false, x = 0,     y = 0, w = 0,   h = 0 },
+            }
+        else
+            armCfg = {
+                { vis = (not isCircleShape and not isDotOnly and shape ~= "T-Shape"), x = 0,     y = -dist, w = th,  h = len },
+                { vis = (not isCircleShape and not isDotOnly),                        x = 0,     y =  dist, w = th,  h = len },
+                { vis = (not isCircleShape and not isDotOnly),                        x = -dist, y = 0,     w = len, h = th  },
+                { vis = (not isCircleShape and not isDotOnly),                        x =  dist, y = 0,     w = len, h = th  },
+            }
+        end
+
+        for i = 1, 4 do
+            local a = arms[i]
+            local ac = armCfg[i]
+            a.Frame.Visible = ac.vis
+            if ac.vis then
+                a.Frame.Position = UDim2.fromOffset(ac.x, ac.y)
+                a.Frame.Size = UDim2.fromOffset(ac.w, ac.h)
+                a.Frame.BackgroundTransparency = trans
+                a.Corner.CornerRadius = UDim.new(0, rad)
+                if useGrad and gradSeq then
+                    a.Frame.BackgroundColor3 = Color3.new(1, 1, 1)
+                    a.Grad.Enabled = true
+                    a.Grad.Color = gradSeq
+                else
+                    a.Frame.BackgroundColor3 = mainCol
+                    a.Grad.Enabled = false
+                end
+                a.Stroke.Enabled = CH.Outline
+                if CH.Outline then
+                    a.Stroke.Color = CH.OutlineColor
+                    a.Stroke.Thickness = CH.OutlineThickness
+                    a.Stroke.Transparency = CH.OutlineTransparency
+                end
+            end
+        end
+
+        -- Center Dot
+        chDot.Visible = CH.CenterDot or isDotOnly
+        if chDot.Visible then
+            chDot.Size = UDim2.fromOffset(CH.DotSize, CH.DotSize)
+            chDot.BackgroundColor3 = CH.DotColor
+            chDot.BackgroundTransparency = trans
+            chDotCorner.CornerRadius = (CH.DotShape == "Circle") and UDim.new(1, 0) or UDim.new(0, 0)
+            chDotStroke.Enabled = CH.DotOutline
+            if CH.DotOutline then
+                chDotStroke.Color = CH.OutlineColor
+                chDotStroke.Thickness = math.max(0.8, CH.OutlineThickness)
+                chDotStroke.Transparency = CH.OutlineTransparency
+            end
+        end
+
+        -- Outer Ring
+        chRing.Visible = CH.OuterRing
+        if CH.OuterRing then
+            local rd = math.max(8, (CH.RingRadius + dynAdd + pulseAdd) * 2)
+            chRing.Size = UDim2.fromOffset(rd, rd)
+            chRingStroke.Color = CH.RingColor
+            chRingStroke.Thickness = CH.RingThickness
+            chRingStroke.Transparency = CH.RingTransparency
+        end
+
+        -- Crosshair Text
+        chText.Visible = CH.ShowText
+        if CH.ShowText then
+            chText.Text = CH.TextContent
+            chText.TextSize = CH.TextSize
+            chText.Position = UDim2.fromOffset(0, CH.TextOffsetY)
+            chText.TextColor3 = CH.TextRainbow and Color3.fromHSV((tick() * 0.35) % 1, 0.85, 1) or CH.TextColor
+        end
+    end)
+
+    _chCleanup = function()
+        CH.Enabled = false
+        if _chPrevCursorHide then pcall(function() UserInputService.MouseIconEnabled = true end) end
+        for _, c in ipairs(chConns) do pcall(function() c:Disconnect() end) end
+        if chGui and chGui.Parent then chGui:Destroy() end
+    end
+
+    -- UI Construction with automatic conditional visibility
+    local ChTab = VisSec:CreateTab({ Name = "Crosshair", Columns = 2 }, "CrosshairTab")
+    local ChLeft = ChTab:CreateGroupbox({ Name = "Crosshair", Column = 1 }, "VIS_CH_Main")
+    local ChRight = ChTab:CreateGroupbox({ Name = "Animation & Effects", Column = 2 }, "VIS_CH_Anim")
+
+    local chDeps = {}
+    local function addDep(obj, condFn)
+        if obj and obj.Instance then
+            chDeps[#chDeps + 1] = { inst = obj.Instance, cond = condFn }
+        end
+        return obj
+    end
+    local function syncChDeps()
+        local touched = {}
+        for _, d in ipairs(chDeps) do
+            if d.inst and d.inst.Parent then
+                d.inst.Visible = not not d.cond()
+                touched[d.inst.Parent] = true
+            end
+        end
+        task.defer(function()
+            for body in pairs(touched) do
+                local gb = body and body.Parent
+                local bl = body and body:FindFirstChildOfClass("UIListLayout")
+                if body and gb and bl then
+                    local h = math.floor(bl.AbsoluteContentSize.Y)
+                    body.Size = UDim2.new(1, -16, 0, h)
+                    gb.Size = UDim2.new(1, -2, 0, h + 42)
+                end
+            end
+        end)
+    end
+
+    -- Left Column: Core / Shape / Dot / Outline / Outer Ring
+    local chEnChk = ChLeft:CreateCheckbox({ Name = "Custom Crosshair", CurrentValue = false, Callback = function(v)
+        CH.Enabled = v; syncChDeps()
+    end }, "CH_Enabled")
+    chEnChk:AddColorPicker({ Name = "Crosshair Color", CurrentValue = CH.Color, Callback = function(c) CH.Color = c end }, "CH_Color")
+
+    addDep(ChLeft:CreateCheckbox({ Name = "Hide Default Cursor", CurrentValue = false, Callback = function(v) CH.HideCursor = v end }, "CH_HideCur"), function() return CH.Enabled end)
+
+    local chPosLbl = addDep(ChLeft:CreateLabel({ Name = "Position Mode" }, "CH_PosLbl"), function() return CH.Enabled end)
+    chPosLbl:AddDropdown({ Options = { "ScreenCenter", "Mouse", "FollowEnemy" }, CurrentOption = { "ScreenCenter" }, Callback = function(opt)
+        CH.PosMode = (type(opt) == "table" and opt[1]) or opt or "ScreenCenter"
+        syncChDeps()
+    end }, "CH_PosMode")
+    addDep(ChLeft:CreateSlider({ Name = "Follow Smoothness", Range = { 1, 30 }, Increment = 1, CurrentValue = 12, Callback = function(v) CH.FollowSmooth = v end }, "CH_FollowSmooth"), function() return CH.Enabled and CH.PosMode == "FollowEnemy" end)
+    addDep(ChLeft:CreateSlider({ Name = "Offset X", Range = { -100, 100 }, Increment = 1, CurrentValue = 0, Callback = function(v) CH.OffsetX = v end }, "CH_OffX"), function() return CH.Enabled end)
+    addDep(ChLeft:CreateSlider({ Name = "Offset Y", Range = { -100, 100 }, Increment = 1, CurrentValue = 0, Callback = function(v) CH.OffsetY = v end }, "CH_OffY"), function() return CH.Enabled end)
+
+    local chShapeLbl = addDep(ChLeft:CreateLabel({ Name = "Shape" }, "CH_ShapeLbl"), function() return CH.Enabled end)
+    chShapeLbl:AddDropdown({ Options = { "Cross", "T-Shape", "X-Shape", "Circle", "Dot Only", "Bracket" }, CurrentOption = { "Cross" }, Callback = function(opt)
+        CH.Shape = (type(opt) == "table" and opt[1]) or opt or "Cross"
+        syncChDeps()
+    end }, "CH_Shape")
+    addDep(ChLeft:CreateSlider({ Name = "Length", Range = { 2, 60 }, Increment = 1, CurrentValue = 12, Callback = function(v) CH.Length = v end }, "CH_Len"), function() return CH.Enabled and CH.Shape ~= "Dot Only" end)
+    addDep(ChLeft:CreateSlider({ Name = "Thickness", Range = { 1, 15 }, Increment = 0.5, CurrentValue = 2, Callback = function(v) CH.Thickness = v end }, "CH_Thick"), function() return CH.Enabled and CH.Shape ~= "Dot Only" end)
+    addDep(ChLeft:CreateSlider({ Name = "Gap", Range = { 0, 50 }, Increment = 1, CurrentValue = 5, Callback = function(v) CH.Gap = v end }, "CH_Gap"), function() return CH.Enabled and CH.Shape ~= "Dot Only" end)
+    addDep(ChLeft:CreateSlider({ Name = "Transparency", Range = { 0, 1 }, Increment = 0.05, CurrentValue = 0, Callback = function(v) CH.Transparency = v end }, "CH_Trans"), function() return CH.Enabled end)
+    addDep(ChLeft:CreateSlider({ Name = "Corner Radius", Range = { 0, 10 }, Increment = 1, CurrentValue = 0, Callback = function(v) CH.CornerRadius = v end }, "CH_Rad"), function() return CH.Enabled and CH.Shape ~= "Circle" and CH.Shape ~= "Dot Only" end)
+
+    local chDotChk = addDep(ChLeft:CreateCheckbox({ Name = "Center Dot", CurrentValue = true, Callback = function(v) CH.CenterDot = v; syncChDeps() end }, "CH_Dot"), function() return CH.Enabled end)
+    chDotChk:AddColorPicker({ Name = "Dot Color", CurrentValue = CH.DotColor, Callback = function(c) CH.DotColor = c end }, "CH_DotCol")
+    addDep(ChLeft:CreateSlider({ Name = "Dot Size", Range = { 1, 16 }, Increment = 1, CurrentValue = 3, Callback = function(v) CH.DotSize = v end }, "CH_DotSz"), function() return CH.Enabled and (CH.CenterDot or CH.Shape == "Dot Only") end)
+    local chDotShLbl = addDep(ChLeft:CreateLabel({ Name = "Dot Shape" }, "CH_DotShLbl"), function() return CH.Enabled and (CH.CenterDot or CH.Shape == "Dot Only") end)
+    chDotShLbl:AddDropdown({ Options = { "Circle", "Square" }, CurrentOption = { "Circle" }, Callback = function(opt) CH.DotShape = (type(opt) == "table" and opt[1]) or opt or "Circle" end }, "CH_DotShape")
+    addDep(ChLeft:CreateCheckbox({ Name = "Dot Outline", CurrentValue = true, Callback = function(v) CH.DotOutline = v end }, "CH_DotOut"), function() return CH.Enabled and (CH.CenterDot or CH.Shape == "Dot Only") end)
+
+    local chOutChk = addDep(ChLeft:CreateCheckbox({ Name = "Outline", CurrentValue = true, Callback = function(v) CH.Outline = v; syncChDeps() end }, "CH_Out"), function() return CH.Enabled end)
+    chOutChk:AddColorPicker({ Name = "Outline Color", CurrentValue = CH.OutlineColor, Callback = function(c) CH.OutlineColor = c end }, "CH_OutCol")
+    addDep(ChLeft:CreateSlider({ Name = "Outline Thickness", Range = { 0.5, 6 }, Increment = 0.5, CurrentValue = 1, Callback = function(v) CH.OutlineThickness = v end }, "CH_OutThick"), function() return CH.Enabled and CH.Outline end)
+    addDep(ChLeft:CreateSlider({ Name = "Outline Transparency", Range = { 0, 1 }, Increment = 0.05, CurrentValue = 0.15, Callback = function(v) CH.OutlineTransparency = v end }, "CH_OutTrans"), function() return CH.Enabled and CH.Outline end)
+
+    local chRingChk = addDep(ChLeft:CreateCheckbox({ Name = "Outer Ring", CurrentValue = false, Callback = function(v) CH.OuterRing = v; syncChDeps() end }, "CH_Ring"), function() return CH.Enabled end)
+    chRingChk:AddColorPicker({ Name = "Ring Color", CurrentValue = CH.RingColor, Callback = function(c) CH.RingColor = c end }, "CH_RingCol")
+    addDep(ChLeft:CreateSlider({ Name = "Ring Radius", Range = { 6, 80 }, Increment = 1, CurrentValue = 22, Callback = function(v) CH.RingRadius = v end }, "CH_RingRad"), function() return CH.Enabled and CH.OuterRing end)
+    addDep(ChLeft:CreateSlider({ Name = "Ring Thickness", Range = { 1, 8 }, Increment = 0.5, CurrentValue = 1.5, Callback = function(v) CH.RingThickness = v end }, "CH_RingThick"), function() return CH.Enabled and CH.OuterRing end)
+    addDep(ChLeft:CreateSlider({ Name = "Ring Transparency", Range = { 0, 1 }, Increment = 0.05, CurrentValue = 0.2, Callback = function(v) CH.RingTransparency = v end }, "CH_RingTrans"), function() return CH.Enabled and CH.OuterRing end)
+
+    -- Right Column: Rotation / Pulse / Dynamic Spread / Color Animation / Text
+    addDep(ChRight:CreateCheckbox({ Name = "Rotate", CurrentValue = false, Callback = function(v) CH.Rotate = v; syncChDeps() end }, "CH_Rot"), function() return CH.Enabled end)
+    addDep(ChRight:CreateSlider({ Name = "Rotate Speed", Range = { 5, 600 }, Increment = 5, CurrentValue = 120, Callback = function(v) CH.RotateSpeed = v end }, "CH_RotSpd"), function() return CH.Enabled and CH.Rotate end)
+    local chRotModeLbl = addDep(ChRight:CreateLabel({ Name = "Rotate Mode" }, "CH_RotModeLbl"), function() return CH.Enabled and CH.Rotate end)
+    chRotModeLbl:AddDropdown({ Options = { "Linear", "Ease", "Reverse", "Pendulum" }, CurrentOption = { "Linear" }, Callback = function(opt)
+        CH.RotateMode = (type(opt) == "table" and opt[1]) or opt or "Linear"
+        syncChDeps()
+    end }, "CH_RotMode")
+    addDep(ChRight:CreateSlider({ Name = "Pendulum Angle", Range = { 15, 360 }, Increment = 5, CurrentValue = 90, Callback = function(v) CH.PendulumAngle = v end }, "CH_PendAng"), function() return CH.Enabled and CH.Rotate and CH.RotateMode == "Pendulum" end)
+
+    addDep(ChRight:CreateCheckbox({ Name = "Pulse Gap", CurrentValue = false, Callback = function(v) CH.PulseGap = v; syncChDeps() end }, "CH_Pulse"), function() return CH.Enabled end)
+    addDep(ChRight:CreateSlider({ Name = "Pulse Speed", Range = { 0.5, 20 }, Increment = 0.5, CurrentValue = 6, Callback = function(v) CH.PulseSpeed = v end }, "CH_PulseSpd"), function() return CH.Enabled and CH.PulseGap end)
+    addDep(ChRight:CreateSlider({ Name = "Pulse Amount", Range = { 1, 30 }, Increment = 1, CurrentValue = 6, Callback = function(v) CH.PulseAmount = v end }, "CH_PulseAmt"), function() return CH.Enabled and CH.PulseGap end)
+
+    addDep(ChRight:CreateCheckbox({ Name = "Dynamic Spread", CurrentValue = false, Callback = function(v) CH.DynamicSpread = v; syncChDeps() end }, "CH_Dyn"), function() return CH.Enabled end)
+    addDep(ChRight:CreateSlider({ Name = "Move Spread", Range = { 0, 30 }, Increment = 1, CurrentValue = 8, Callback = function(v) CH.MoveSpread = v end }, "CH_MoveSpr"), function() return CH.Enabled and CH.DynamicSpread end)
+    addDep(ChRight:CreateSlider({ Name = "Shoot Spread", Range = { 0, 40 }, Increment = 1, CurrentValue = 12, Callback = function(v) CH.ShootSpread = v end }, "CH_ShootSpr"), function() return CH.Enabled and CH.DynamicSpread end)
+    addDep(ChRight:CreateSlider({ Name = "Recovery Speed", Range = { 1, 30 }, Increment = 1, CurrentValue = 10, Callback = function(v) CH.RecoverySpeed = v end }, "CH_RecSpd"), function() return CH.Enabled and CH.DynamicSpread end)
+
+    local chColModeLbl = addDep(ChRight:CreateLabel({ Name = "Color Mode" }, "CH_ColModeLbl"), function() return CH.Enabled end)
+    chColModeLbl:AddDropdown({ Options = { "Static", "Rainbow", "Gradient", "PulseColor", "EnemyColor" }, CurrentOption = { "Static" }, Callback = function(opt)
+        CH.ColorMode = (type(opt) == "table" and opt[1]) or opt or "Static"
+        syncChDeps()
+    end }, "CH_ColMode")
+    addDep(ChRight:CreateSlider({ Name = "Rainbow Speed", Range = { 0.05, 5 }, Increment = 0.05, CurrentValue = 0.4, Callback = function(v) CH.RainbowSpeed = v end }, "CH_RbSpd"), function() return CH.Enabled and CH.ColorMode == "Rainbow" end)
+    addDep(ChRight:CreateSlider({ Name = "Rainbow Saturation", Range = { 0.1, 1 }, Increment = 0.05, CurrentValue = 0.85, Callback = function(v) CH.RainbowSat = v end }, "CH_RbSat"), function() return CH.Enabled and CH.ColorMode == "Rainbow" end)
+    local chCol2Lbl = addDep(ChRight:CreateLabel({ Name = "Secondary Color" }, "CH_Col2Lbl"), function() return CH.Enabled and (CH.ColorMode == "Gradient" or CH.ColorMode == "PulseColor") end)
+    chCol2Lbl:AddColorPicker({ Name = "Secondary Color", CurrentValue = CH.Color2, Callback = function(c) CH.Color2 = c end }, "CH_Col2")
+    addDep(ChRight:CreateSlider({ Name = "Color Pulse Speed", Range = { 0.5, 15 }, Increment = 0.5, CurrentValue = 3, Callback = function(v) CH.ColorPulseSpeed = v end }, "CH_ColPSpd"), function() return CH.Enabled and CH.ColorMode == "PulseColor" end)
+    local chEnColLbl = addDep(ChRight:CreateLabel({ Name = "Enemy Target Color" }, "CH_EnColLbl"), function() return CH.Enabled and CH.ColorMode == "EnemyColor" end)
+    chEnColLbl:AddColorPicker({ Name = "Enemy Color", CurrentValue = CH.EnemyColor, Callback = function(c) CH.EnemyColor = c end }, "CH_EnCol")
+
+    local chTxtChk = addDep(ChRight:CreateCheckbox({ Name = "Crosshair Text", CurrentValue = false, Callback = function(v) CH.ShowText = v; syncChDeps() end }, "CH_ShowTxt"), function() return CH.Enabled end)
+    chTxtChk:AddColorPicker({ Name = "Text Color", CurrentValue = CH.TextColor, Callback = function(c) CH.TextColor = c end }, "CH_TxtCol")
+    addDep(ChRight:CreateInput({ Name = "Text Content", CurrentValue = "KeittyHub", PlaceholderText = "KeittyHub", Callback = function(v) CH.TextContent = tostring(v or "") end }, "CH_TxtVal"), function() return CH.Enabled and CH.ShowText end)
+    addDep(ChRight:CreateSlider({ Name = "Text Size", Range = { 8, 24 }, Increment = 1, CurrentValue = 12, Callback = function(v) CH.TextSize = v end }, "CH_TxtSz"), function() return CH.Enabled and CH.ShowText end)
+    addDep(ChRight:CreateSlider({ Name = "Text Offset Y", Range = { 10, 80 }, Increment = 1, CurrentValue = 26, Callback = function(v) CH.TextOffsetY = v end }, "CH_TxtOffY"), function() return CH.Enabled and CH.ShowText end)
+    addDep(ChRight:CreateCheckbox({ Name = "Text Rainbow", CurrentValue = false, Callback = function(v) CH.TextRainbow = v end }, "CH_TxtRb"), function() return CH.Enabled and CH.ShowText end)
+
+    syncChDeps()
+end
+
 -- ==================== MISC ====================
 local _setUnlockAllEnabled, _uaRefreshFn
 -- ========== UNLOCK ALL (MISC) ==========
@@ -4444,6 +4934,7 @@ getgenv()._KeittyHubSL_Cleanup = function()
     if _awDisable then pcall(_awDisable) end
     if _awConns then for _, c in ipairs(_awConns) do pcall(function() c:Disconnect() end) end end
     if _movCleanup then pcall(_movCleanup) end
+    if _chCleanup then pcall(_chCleanup) end
     if _uaCleanup then pcall(_uaCleanup) end
     if espSettings then espSettings.MasterEnabled = false end
     if teamEspSettings then teamEspSettings.Enabled = false end
