@@ -1394,6 +1394,913 @@ do
     NoclipBox:CreateKeybind({ Name = "Noclip", CurrentKeybind = "None", Mode = "Toggle", LinkedToggle = ncToggle, Callback = function() end }, "NC_Key")
 end
 
+
+-- 6. RageBot (ported from NewModpack)
+local _rbCleanup = nil
+do
+    local cloneref = cloneref or function(x) return x end
+    local _KETY_Gen = (getgenv()._KETY_GenN or 0) + 1
+    getgenv()._KETY_GenN = _KETY_Gen
+    getgenv().KETY_IsEnemy = function(plr) return isEnemy(plr, true) end
+    getgenv().KETY_ResolveTargetPart = function(char, mode) return resolveTargetPart(char, mode) end
+
+    getgenv().Config = getgenv().Config or {
+        Enabled = false,
+        AutoAttack = true,
+        WeaponSlot = "Primary",
+        TargetPart = "HitboxHead",
+        TargetSort = "Distance (Closest)",
+        TeamCheck = true,
+        FireRate = 0.0005,
+        AntiHit = false,
+        AntiHitDuration = 0.5,
+        AntiHitStayDuration = 0.15,
+        Method = "Normal",
+        AttachPart = "Head",
+        TPOffsets = {
+            Primary   = { X = 0, Y = 5, Z = 0 },
+            Secondary = { X = 0, Y = 5, Z = 0 },
+            Melee     = { X = 0, Y = 5, Z = 0 },
+            Knife     = { X = 0, Y = -5, Z = 1 },
+        },
+        VoidSpamType = "Normal",
+        KR_Offset = -0.002,
+        KR_VoidTime = 0.3,
+        KR_GroundTime = 0.3,
+        DevMode = false,
+    }
+    getgenv().Config.Enabled = false
+    getgenv().Config.AntiHit = false
+    getgenv().RageBotConfig = getgenv().Config
+
+    local currentTargetPart = nil
+    local currentDesyncCF = nil
+    local currentTargetPitch, currentTargetYaw, currentTargetRoll = nil, nil, nil
+    getgenv()._RageAttackHeld = false
+    local origFallenHeight = workspace.FallenPartsDestroyHeight
+
+    local RageTab = CombatSec:CreateTab({ Name = "RageBot", Columns = 2 }, "RageBotTab")
+    local RbLeft = RageTab:CreateGroupbox({ Name = "RageBot", Column = 1 }, "RB_Main")
+    local RbRight = RageTab:CreateGroupbox({ Name = "Offsets & AntiHit", Column = 2 }, "RB_Off")
+
+    local rbDeps = {}
+    local function addRbDep(obj, condFn)
+        if obj and obj.Instance then
+            rbDeps[#rbDeps + 1] = { inst = obj.Instance, cond = condFn }
+        end
+        return obj
+    end
+    local function syncRbDeps()
+        local touched = {}
+        for _, d in ipairs(rbDeps) do
+            if d.inst and d.inst.Parent then
+                d.inst.Visible = not not d.cond()
+                touched[d.inst.Parent] = true
+            end
+        end
+        task.defer(function()
+            for body in pairs(touched) do
+                local gb = body and body.Parent
+                local bl = body and body:FindFirstChildOfClass("UIListLayout")
+                if body and gb and bl then
+                    local h = math.floor(bl.AbsoluteContentSize.Y)
+                    body.Size = UDim2.new(1, -16, 0, h)
+                    gb.Size = UDim2.new(1, -2, 0, h + 42)
+                end
+            end
+        end)
+    end
+
+    local rbToggle = RbLeft:CreateToggle({ Name = "Enabled", CurrentValue = false, Style = 2, Callback = function(v)
+        getgenv().Config.Enabled = v
+        getgenv().RageBotConfig.Enabled = v
+        if v then
+            pcall(function()
+                workspace.FallenPartsDestroyHeight = 0/0
+                if workspace.FallenPartsDestroyHeight == workspace.FallenPartsDestroyHeight then
+                    workspace.FallenPartsDestroyHeight = -9e9
+                end
+            end)
+        else
+            pcall(function()
+                if origFallenHeight then workspace.FallenPartsDestroyHeight = origFallenHeight end
+            end)
+        end
+        syncRbDeps()
+    end }, "RB_Enabled")
+    RbLeft:CreateKeybind({ Name = "RageBot", CurrentKeybind = "None", Mode = "Toggle", LinkedToggle = rbToggle, Callback = function() end }, "RB_Key")
+    RbLeft:CreateDivider()
+
+    local rbMethodLbl = addRbDep(RbLeft:CreateLabel({ Name = "Rage Type" }, "RB_MethodLbl"), function() return getgenv().Config.Enabled end)
+    rbMethodLbl:AddDropdown({ Options = { "Normal", "KillRagers" }, CurrentOption = { "Normal" }, Callback = function(opt)
+        local v = (type(opt) == "table" and opt[1]) or opt or "Normal"
+        if v == "Kicia" then v = "Normal" end
+        getgenv().Config.Method = v
+        getgenv().RageBotConfig.Method = v
+        syncRbDeps()
+    end }, "RB_Method")
+
+    addRbDep(RbLeft:CreateCheckbox({ Name = "DevMode", CurrentValue = false, Callback = function(v)
+        getgenv().Config.DevMode = v; getgenv().RageBotConfig.DevMode = v
+    end }, "RB_DevMode"), function() return getgenv().Config.Enabled end)
+
+    local rbAutoAtk = addRbDep(RbLeft:CreateToggle({ Name = "Auto Attack", CurrentValue = true, Style = 2, Callback = function(v)
+        getgenv().Config.AutoAttack = v; getgenv().RageBotConfig.AutoAttack = v
+    end }, "RB_AutoAtk"), function() return getgenv().Config.Enabled end)
+    addRbDep(RbLeft:CreateKeybind({ Name = "Auto Attack", CurrentKeybind = "None", Mode = "Toggle", LinkedToggle = rbAutoAtk, Callback = function() end }, "RB_AutoAtkKey"), function() return getgenv().Config.Enabled end)
+
+    addRbDep(RbLeft:CreateCheckbox({ Name = "FFA", CurrentValue = false, Callback = function(v)
+        getgenv().Config.TeamCheck = not v; getgenv().RageBotConfig.TeamCheck = not v
+    end }, "RB_FFA"), function() return getgenv().Config.Enabled end)
+
+    local rbSlotLbl = addRbDep(RbLeft:CreateLabel({ Name = "Weapon Slot" }, "RB_SlotLbl"), function() return getgenv().Config.Enabled end)
+    rbSlotLbl:AddDropdown({ Options = { "Primary", "Secondary", "Melee", "Knife" }, CurrentOption = { "Primary" }, Callback = function(opt)
+        local v = (type(opt) == "table" and opt[1]) or opt or "Primary"
+        getgenv().Config.WeaponSlot = v; getgenv().RageBotConfig.WeaponSlot = v
+        pcall(function()
+            local fc = FighterController or require(lp.PlayerScripts:WaitForChild("Controllers"):WaitForChild("FighterController"))
+            local lf = fc and fc.LocalFighter
+            if lf then
+                local slots = { Primary = 1, Secondary = 2, Melee = 3, Knife = 3 }
+                lf:EquipItem(slots[v] or 3)
+            end
+        end)
+        syncRbDeps()
+    end }, "RB_Slot")
+
+    local rbPartLbl = addRbDep(RbLeft:CreateLabel({ Name = "Target Part" }, "RB_PartLbl"), function() return getgenv().Config.Enabled end)
+    rbPartLbl:AddDropdown({ Options = { "HitboxHead", "HitboxBody", "Head", "HumanoidRootPart", "Closest", "Random" }, CurrentOption = { "HitboxHead" }, Callback = function(opt)
+        local v = (type(opt) == "table" and opt[1]) or opt or "HitboxHead"
+        getgenv().Config.TargetPart = v; getgenv().RageBotConfig.TargetPart = v
+    end }, "RB_TargetPart")
+
+    local rbSortLbl = addRbDep(RbLeft:CreateLabel({ Name = "Target Sort" }, "RB_SortLbl"), function() return getgenv().Config.Enabled end)
+    rbSortLbl:AddDropdown({ Options = { "Distance (Closest)", "Distance (Farthest)", "Health (Lowest)", "Health (Highest)", "Mouse (Closest)", "Mouse (Farthest)" }, CurrentOption = { "Distance (Closest)" }, Callback = function(opt)
+        local v = (type(opt) == "table" and opt[1]) or opt or "Distance (Closest)"
+        getgenv().Config.TargetSort = v; getgenv().RageBotConfig.TargetSort = v
+    end }, "RB_TargetSort")
+
+    -- Right Column: Method-specific sliders + AntiHit
+    addRbDep(RbRight:CreateSlider({ Name = "KR Offset", Range = { -5, 5 }, Increment = 0.002, CurrentValue = -0.002, Callback = function(v) getgenv().Config.KR_Offset = v end }, "RB_KR_Off"), function() return getgenv().Config.Enabled and getgenv().Config.Method == "KillRagers" end)
+    addRbDep(RbRight:CreateSlider({ Name = "KR VoidTime", Range = { 0.05, 5 }, Increment = 0.05, CurrentValue = 0.3, Callback = function(v) getgenv().Config.KR_VoidTime = v end }, "RB_KR_Void"), function() return getgenv().Config.Enabled and getgenv().Config.Method == "KillRagers" end)
+    addRbDep(RbRight:CreateSlider({ Name = "KR GroundTime", Range = { 0.05, 5 }, Increment = 0.05, CurrentValue = 0.3, Callback = function(v) getgenv().Config.KR_GroundTime = v end }, "RB_KR_Gnd"), function() return getgenv().Config.Enabled and getgenv().Config.Method == "KillRagers" end)
+
+    local function isNormalSlot(slot)
+        return getgenv().Config.Enabled and getgenv().Config.Method == "Normal" and getgenv().Config.WeaponSlot == slot
+    end
+    for _, slot in ipairs({ "Primary", "Secondary", "Melee" }) do
+        addRbDep(RbRight:CreateSlider({ Name = slot .. " TP X", Range = { -10, 10 }, Increment = 0.5, CurrentValue = 0, Callback = function(v) getgenv().Config.TPOffsets[slot].X = v end }, "RB_" .. slot .. "_X"), function() return isNormalSlot(slot) end)
+        addRbDep(RbRight:CreateSlider({ Name = slot .. " TP Y", Range = { -10, 10 }, Increment = 0.5, CurrentValue = 5, Callback = function(v) getgenv().Config.TPOffsets[slot].Y = v end }, "RB_" .. slot .. "_Y"), function() return isNormalSlot(slot) end)
+        addRbDep(RbRight:CreateSlider({ Name = slot .. " TP Z", Range = { -10, 10 }, Increment = 0.5, CurrentValue = 0, Callback = function(v) getgenv().Config.TPOffsets[slot].Z = v end }, "RB_" .. slot .. "_Z"), function() return isNormalSlot(slot) end)
+    end
+
+    local rbAntiHit = addRbDep(RbRight:CreateToggle({ Name = "AntiHit", CurrentValue = false, Style = 2, Callback = function(v)
+        getgenv().Config.AntiHit = v; getgenv().RageBotConfig.AntiHit = v
+        syncRbDeps()
+    end }, "RB_AntiHit"), function() return getgenv().Config.Enabled end)
+    addRbDep(RbRight:CreateKeybind({ Name = "AntiHit", CurrentKeybind = "None", Mode = "Toggle", LinkedToggle = rbAntiHit, Callback = function() end }, "RB_AntiHitKey"), function() return getgenv().Config.Enabled end)
+    addRbDep(RbRight:CreateSlider({ Name = "Hide Duration (sec)", Range = { 0.25, 2.0 }, Increment = 0.05, CurrentValue = 0.5, Callback = function(v) getgenv().Config.AntiHitDuration = v; getgenv().RageBotConfig.AntiHitDuration = v end }, "RB_AH_Hide"), function() return getgenv().Config.Enabled and getgenv().Config.AntiHit end)
+    addRbDep(RbRight:CreateSlider({ Name = "Stay Duration (sec)", Range = { 0.01, 1.0 }, Increment = 0.02, CurrentValue = 0.15, Callback = function(v) getgenv().Config.AntiHitStayDuration = v; getgenv().RageBotConfig.AntiHitStayDuration = v end }, "RB_AH_Stay"), function() return getgenv().Config.Enabled and getgenv().Config.AntiHit end)
+
+    syncRbDeps()
+    _postLoadHooks[#_postLoadHooks + 1] = syncRbDeps
+
+    _rbCleanup = function()
+        getgenv()._KETY_GenN = _KETY_Gen + 1
+        getgenv()._ragebotCamHooked = false
+        if getgenv().Config then
+            getgenv().Config.Enabled = false
+            getgenv().Config.AntiHit = false
+        end
+        pcall(function()
+            if origFallenHeight then workspace.FallenPartsDestroyHeight = origFallenHeight end
+        end)
+    end
+
+
+    task.spawn(function()
+        local repS = cloneref(game:GetService("ReplicatedStorage"))
+        local plrs = cloneref(game:GetService("Players"))
+        local runS = cloneref(game:GetService("RunService"))
+        local ws = cloneref(game:GetService("Workspace"))
+        local uis = cloneref(game:GetService("UserInputService"))
+        local lplr = plrs.LocalPlayer
+
+        local util = nil
+        local enum = nil
+        pcall(function() util = require(repS.Modules.Utility) end)
+        pcall(function() enum = require(repS.Modules.EnumLibrary) end)
+
+        local FighterController = nil
+        local SpectateController = nil
+        local MechanicsController = nil
+        local KnifeModule = nil
+
+        task.spawn(function()
+            pcall(function()
+                local ps = lplr:WaitForChild("PlayerScripts", 5)
+                if ps then
+                    local controllers = ps:WaitForChild("Controllers", 5)
+                    if controllers then
+                        local fc = controllers:WaitForChild("FighterController", 5)
+                        if fc then FighterController = require(fc) end
+                        local sc = controllers:WaitForChild("SpectateController", 5)
+                        if sc then SpectateController = require(sc) end
+                        local mc = controllers:WaitForChild("MechanicsController", 5)
+                        if mc then MechanicsController = require(mc) end
+                    end
+                    local modules = ps:WaitForChild("Modules", 5)
+                    local items = modules and modules:WaitForChild("Items", 5)
+                    local km = items and items:WaitForChild("Knife", 5)
+                    if km then KnifeModule = require(km) end
+                end
+            end)
+        end)
+
+        local slots = {
+            Primary = 1,
+            Secondary = 2,
+            Melee = 3,
+            Knife = 3
+        }
+
+        local function getSlotNumber()
+            return slots[getgenv().Config.WeaponSlot] or 3
+        end
+
+        local camRemote = nil
+        task.spawn(function()
+            pcall(function()
+                local remotes = repS:WaitForChild("Remotes", 5)
+                local replication = remotes and remotes:WaitForChild("Replication", 5)
+                local fighter = replication and replication:WaitForChild("Fighter", 5)
+                camRemote = fighter and fighter:WaitForChild("UpdateCameraRotation", 5)
+            end)
+        end)
+
+        if util and not getgenv()._ragebotUtilHooked then
+            getgenv()._ragebotUtilHooked = true
+            local oldEncode = util.EncodeCameraRotation
+            util.EncodeCameraRotation = function(self, rot)
+                if getgenv().Config and getgenv().Config.Enabled and getgenv().Config.WeaponSlot == "Knife" and currentTargetYaw and typeof(rot) == "Vector2" then
+                    rot = Vector2.new(currentTargetPitch or 0, currentTargetYaw)
+                end
+                return oldEncode(self, rot)
+            end
+        end
+
+        if not getgenv()._ragebotCamHooked and getgenv().KETY_HookNamecall then
+            getgenv()._ragebotCamHooked = true
+            getgenv().KETY_HookNamecall({"FireServer"}, function(oldNamecall)
+                return function(self, ...)
+                    local cfg = getgenv().Config
+                    local knifeMode = cfg and cfg.Enabled and cfg.WeaponSlot == "Knife" and currentTargetYaw
+                    if not kiciaActive and not knifeMode then
+                        return oldNamecall(self, ...)
+                    end
+                    if checkcaller() then return oldNamecall(self, ...) end
+                    if knifeMode and camRemote and self == camRemote then
+                        local encoded = util and util:EncodeCameraRotation(Vector2.new(currentTargetPitch or 0, currentTargetYaw))
+                        if encoded then
+                            return oldNamecall(self, encoded, nil)
+                        end
+                    end
+                    local sname = self.Name
+                    if sname == "UpdateState" and kiciaActive and enum and (...) == enum:ToEnum("IsCrouching") then return oldNamecall(self, (...), true) end
+                    if sname == "UpdateCameraRotation" and knifeMode then
+                        local encoded = util and util:EncodeCameraRotation(Vector2.new(currentTargetPitch or 0, currentTargetYaw))
+                        if encoded then
+                            return oldNamecall(self, encoded, nil)
+                        end
+                    end
+                    return oldNamecall(self, ...)
+                end
+            end)
+        end
+
+        local shot_offset_cf = nil
+        if util then
+            pcall(function()
+                shot_offset_cf = util:EncodeCFrame(CFrame.new(0.43, 0.25, 0.42))
+            end)
+        end
+
+        local function BuildShotPayload(origin, target, part)
+            local aim_cf = util:EncodeCFrame(CFrame.new(origin, target))
+            if getgenv().Config and getgenv().Config.WeaponSlot == "Knife" and currentTargetYaw and aim_cf then aim_cf[utf8.char(4)] = currentTargetYaw; aim_cf[utf8.char(5)] = currentTargetRoll or 0 end
+            return {
+                [utf8.char(0)] = aim_cf,
+                [utf8.char(1)] = aim_cf,
+                [utf8.char(2)] = part,
+                [utf8.char(3)] = shot_offset_cf,
+            }
+        end
+
+        if KnifeModule and not getgenv().KnifeHooked_RageBot then
+            getgenv().KnifeHooked_RageBot = true
+            local old_knife = KnifeModule.StartAiming
+            KnifeModule.StartAiming = function(self, ...)
+                if getgenv().Config.WeaponSlot == "Knife" and currentTargetPart and currentDesyncCF then
+                    local results = {old_knife(self, ...)}
+                    if results[1] == true and results[2] == "StartAiming" then
+                        results[3] = BuildShotPayload(currentDesyncCF.Position, currentTargetPart.Position, currentTargetPart)
+                        return unpack(results)
+                    end
+                    return unpack(results)
+                end
+                return old_knife(self, ...)
+            end
+        end
+
+        task.spawn(function()
+            while getgenv()._KETY_GenN == _KETY_Gen do
+                task.wait(1)
+                if not getgenv().Config.Enabled then continue end
+                local localFighter = FighterController and FighterController.LocalFighter
+                if localFighter then
+                    pcall(function()
+                        localFighter:EquipItem(getSlotNumber())
+                    end)
+                end
+            end
+        end)
+
+        -- ========== KICIA (NoDelaySnap.lua の TP ロジック) ==========
+        local getthreadidentity_ = getthreadidentity or getidentity
+        local setthreadidentity_ = setthreadidentity or setidentity
+        local sethiddenproperty_ = sethiddenproperty or set_hidden_property
+        local setsimulationradius_ = setsimulationradius or set_simulation_radius
+        local KiciaInstanceHandle = getgenv().InstanceHandle or { new = function(x) return x end }
+        local kiciaActive = false
+        local kiciaLastPart = nil
+
+        local function kiciaSetRepRoot(part, target)
+            if not part or not sethiddenproperty_ then return false end
+            local oldIdentity = getthreadidentity_ and getthreadidentity_()
+            if setthreadidentity_ then pcall(setthreadidentity_, 8) end
+            local handle = nil
+            if target then
+                local hok, h = pcall(KiciaInstanceHandle.new, target)
+                handle = hok and h or target
+            end
+            local ok, res = pcall(sethiddenproperty_, part, "PhysicsRepRootRef", handle)
+            if setthreadidentity_ then
+                local restId = (type(oldIdentity) == "number" and oldIdentity >= 7) and oldIdentity or 8
+                pcall(setthreadidentity_, restId)
+            end
+            return ok, res
+        end
+
+        local function kiciaReset(myRoot)
+            if not kiciaActive then return end
+            kiciaActive = false
+            kiciaLastPart = nil
+            if myRoot then kiciaSetRepRoot(myRoot, myRoot) end
+            pcall(function() if enum then repS.Remotes.Replication.Fighter.UpdateState:FireServer(enum:ToEnum("IsCrouching"), MechanicsController and MechanicsController.IsCrouching or false) end end)
+        end
+
+        local KICIA_PART_NAMES = {
+            ["Head"] = { "Head" },
+            ["HumanoidRootPart"] = { "HumanoidRootPart" },
+            ["UpperTorso"] = { "UpperTorso", "Torso" },
+            ["LowerTorso"] = { "LowerTorso", "Torso" },
+            ["Left Arm"] = { "LeftUpperArm", "Left Arm" },
+            ["Right Arm"] = { "RightUpperArm", "Right Arm" },
+            ["Left Leg"] = { "LeftUpperLeg", "Left Leg" },
+            ["Right Leg"] = { "RightUpperLeg", "Right Leg" },
+            ["HitboxHead"] = { "HitboxHead", "Head" },
+            ["HitboxBody"] = { "HitboxBody", "HumanoidRootPart" },
+        }
+        local function resolveKiciaAttachPart(pChar)
+            if not pChar then return nil end
+            local mode = getgenv().Config and getgenv().Config.AttachPart or "Head"
+            local names = KICIA_PART_NAMES[mode] or { mode }
+            for _, n in ipairs(names) do
+                local p = pChar:FindFirstChild(n)
+                if p and p:IsA("BasePart") then return p end
+            end
+            return pChar:FindFirstChild("HumanoidRootPart")
+        end
+
+        local lastFire = 0
+        local lastTarget = nil
+        local tpStartTime = 0
+        local antiHitStart = 0
+        local antiHitUntil = 0
+        local DeflectingPlayers = getgenv().DeflectingPlayers or {}
+        local function isPlayerParrying(player)
+            if not player then return false end
+            local endTime = DeflectingPlayers[player]
+            return endTime and tick() < endTime
+        end
+
+        local function isEnemy(player)
+            if player == lplr then return false end
+            local tc = getgenv().Config and getgenv().Config.TeamCheck
+            if tc == false then return true end
+            return getgenv().KETY_IsEnemy(player)
+        end
+
+        local function resolveRageTargetPart(pChar)
+            if not pChar then return nil end
+            local mode = getgenv().Config and getgenv().Config.TargetPart or "HitboxHead"
+            return getgenv().KETY_ResolveTargetPart(pChar, mode)
+        end
+
+        local function getClosestTarget()
+            local char = lplr.Character
+            if not char then return nil, nil, nil end
+            local myRoot = char:FindFirstChild("HumanoidRootPart")
+            if not myRoot then return nil, nil, nil end
+
+            local mousePos = Vector2.new(0, 0)
+            local uisOk, uis = pcall(function() return game:GetService("UserInputService") end)
+            if uisOk and uis and uis.GetMouseLocation then
+                pcall(function() mousePos = uis:GetMouseLocation() end)
+            end
+            local curCam = ws.CurrentCamera
+
+            local tc = getgenv().Config and getgenv().Config.TeamCheck
+            local candidates = {}
+            for _, player in plrs:GetPlayers() do
+                if not isEnemy(player) then continue end
+                local pChar = player.Character
+                if not pChar then continue end
+                local pRoot = pChar:FindFirstChild("HumanoidRootPart")
+                local pHum = pChar:FindFirstChildWhichIsA("Humanoid")
+                if not (pRoot and pHum and pHum.Health > 0) then continue end
+
+                if tc == false then
+                    local isInvincible = false
+                    pcall(function()
+                        if FighterController and type(FighterController.GetFighter) == "function" then
+                            local fighter = FighterController:GetFighter(player)
+                            if fighter and fighter.Entity then
+                                isInvincible = fighter.Entity:Get("IsInvincible") == true
+                            end
+                        end
+                    end)
+                    if isInvincible then continue end
+                end
+
+                local pTargetPart = resolveRageTargetPart(pChar)
+                if not pTargetPart then continue end
+
+                local dist = (myRoot.Position - pRoot.Position).Magnitude
+                local maxDist = (tc == false) and 300 or math.huge
+                if dist > maxDist then continue end
+
+                local mouseDist = 999999
+                if curCam then
+                    local pScr, pOn = curCam:WorldToViewportPoint(pTargetPart.Position)
+                    if pOn and pScr.Z > 0 then
+                        mouseDist = (Vector2.new(pScr.X, pScr.Y) - mousePos).Magnitude
+                    else
+                        mouseDist = (Vector2.new(pScr.X, pScr.Y) - mousePos).Magnitude + 2000
+                    end
+                end
+
+                table.insert(candidates, {
+                    player = player,
+                    root = pRoot,
+                    targetPart = pTargetPart,
+                    worldDist = dist,
+                    health = pHum.Health,
+                    mouseDist = mouseDist,
+                })
+            end
+
+            if #candidates == 0 then return nil, nil, nil end
+
+            local sortMethod = getgenv().Config and getgenv().Config.TargetSort or "Distance (Closest)"
+            table.sort(candidates, function(a, b)
+                if sortMethod == "Distance (Closest)" then
+                    return a.worldDist < b.worldDist
+                elseif sortMethod == "Distance (Farthest)" then
+                    return a.worldDist > b.worldDist
+                elseif sortMethod == "Health (Lowest)" then
+                    return a.health < b.health
+                elseif sortMethod == "Health (Highest)" then
+                    return a.health > b.health
+                elseif sortMethod == "Mouse (Closest)" then
+                    return a.mouseDist < b.mouseDist
+                elseif sortMethod == "Mouse (Farthest)" then
+                    return a.mouseDist > b.mouseDist
+                else
+                    return a.worldDist < b.worldDist
+                end
+            end)
+
+            local chosen = candidates[1]
+            return chosen.player, chosen.root, chosen.targetPart
+        end
+
+        -- ========== KillRagers VoidSpam ==========
+        local kr = { active = false, inVoid = true, phaseStart = 0, lastWarp = 0, frozen = nil, angle = 0, cx = 0, cz = 0, cache = nil }
+        local krRng = Random.new()
+        local krRadius, krSpeed = 80, 20
+
+        local function krComputeVoidPos()
+            local map = ws:FindFirstChild("Map")
+            local folder = map and map:FindFirstChild("Barriers")
+            local barriers = {}
+            if folder then
+                for _, part in ipairs(folder:GetChildren()) do
+                    if part:IsA("BasePart") then table.insert(barriers, part) end
+                end
+            end
+            if #barriers == 0 then return nil end
+            local params = RaycastParams.new()
+            params.FilterType = Enum.RaycastFilterType.Include
+            params.FilterDescendantsInstances = barriers
+            local spawns = ws:FindFirstChild("Spawns")
+            if not spawns then return nil end
+            for _, obj in ipairs(spawns:GetDescendants()) do
+                local origin
+                if obj:IsA("Model") then
+                    local pv = obj:FindFirstChild("Position")
+                    if pv and pv:IsA("Vector3Value") then origin = pv.Value end
+                elseif obj:IsA("BasePart") then
+                    origin = obj.Position
+                end
+                if origin then
+                    local ok, res = pcall(ws.Raycast, ws, origin + Vector3.new(0, 2, 0), Vector3.new(0, -500, 0), params)
+                    if ok and res and res.Position.Y < 0 then return res.Position end
+                end
+            end
+            return nil
+        end
+
+        local function krTranslocateCF(root)
+            if not kr.cache then kr.cache = krComputeVoidPos() end
+            local off = getgenv().Config.KR_Offset or -0.002
+            if kr.cache then
+                return CFrame.new(kr.cache.X, kr.cache.Y + off, kr.cache.Z)
+            end
+            for _, part in ipairs(game:GetService("CollectionService"):GetTagged("OutOfBoundsPart")) do
+                if part:GetAttribute("KillDelay") == 0 then
+                    return part.CFrame * CFrame.new(0, -part.Size.Y / 2 + off, 0)
+                end
+            end
+            return CFrame.new(root.Position.X, -100 + off, root.Position.Z)
+        end
+
+        local function krStep(root)
+            local cfg = getgenv().Config
+            local now = tick()
+            if not kr.active then
+                kr.active = true
+                kr.inVoid = true
+                kr.phaseStart = now
+                kr.lastWarp = 0
+                kr.frozen = nil
+            end
+            local elapsed = now - kr.phaseStart
+            local cf
+            if kr.inVoid then
+                if kr.lastWarp == 0 then
+                    cf = krTranslocateCF(root)
+                    kr.frozen = cf
+                    kr.cx, kr.cz, kr.angle = cf.Position.X, cf.Position.Z, 0
+                    kr.lastWarp = 1
+                elseif kr.frozen then
+                    kr.angle = kr.angle + krSpeed / 60
+                    cf = CFrame.new(kr.cx + math.cos(kr.angle) * krRadius, kr.frozen.Position.Y, kr.cz + math.sin(kr.angle) * krRadius)
+                end
+                if elapsed >= (cfg.KR_VoidTime or 0.3) then
+                    kr.inVoid = false
+                    kr.phaseStart = now
+                    kr.lastWarp = 0
+                    kr.frozen = nil
+                end
+            else
+                local ang = krRng:NextNumber(0, math.pi * 2)
+                local p = root.Position
+                cf = CFrame.new(p.X + math.cos(ang) * 900000000, p.Y, p.Z + math.sin(ang) * 900000000)
+                if elapsed >= (cfg.KR_GroundTime or 0.3) then
+                    kr.inVoid = true
+                    kr.phaseStart = now
+                    kr.lastWarp = 0
+                end
+            end
+            return cf
+        end
+
+        runS.Heartbeat:Connect(function()
+            if not getgenv().Config.Enabled then
+                if kiciaActive then
+                    kiciaReset(lplr.Character and lplr.Character:FindFirstChild("HumanoidRootPart"))
+                end
+                return
+            end
+            pcall(function()
+                if workspace.FallenPartsDestroyHeight == workspace.FallenPartsDestroyHeight and workspace.FallenPartsDestroyHeight > -100000 then
+                    workspace.FallenPartsDestroyHeight = 0/0
+                    if workspace.FallenPartsDestroyHeight == workspace.FallenPartsDestroyHeight then
+                        workspace.FallenPartsDestroyHeight = -9e9
+                    end
+                end
+            end)
+            local myRoot = lplr.Character and lplr.Character:FindFirstChild("HumanoidRootPart")
+            if not myRoot then return end
+
+            local isKicia = (getgenv().Config.Method == "Kicia")
+            if (not isKicia) and kiciaActive then kiciaReset(myRoot) end
+
+            local tc = getgenv().Config and getgenv().Config.TeamCheck
+            if tc ~= false then
+                local myTeam = lplr:GetAttribute("TeamID")
+                if not myTeam and SpectateController then
+                    local duel = SpectateController.CurrentDuelSubject
+                    local localDueler = duel and duel:GetDueler(lplr)
+                    myTeam = localDueler and localDueler:Get("TeamID") or nil
+                end
+                if not myTeam then
+                    currentTargetPitch, currentTargetYaw, currentTargetRoll = nil, nil, nil
+                    kiciaReset(myRoot)
+                    return
+                end
+            end
+
+            local item = nil
+            local isReloading = false
+            if FighterController and FighterController.LocalFighter then
+                item = FighterController.LocalFighter.EquippedItem
+                if item then
+                    pcall(function()
+                        local ammo = item:Get("Ammo")
+                        local reloadCD = item._reload_cooldown or 0
+                        local isMeleeOrKnife = (getgenv().Config.WeaponSlot == "Melee" or getgenv().Config.WeaponSlot == "Knife")
+                        if not isMeleeOrKnife then
+                            isReloading = (tick() < reloadCD)
+                                or (type(ammo) == "number" and ammo <= 0)
+                        end
+                    end)
+                end
+            end
+
+            local targetPlayer, targetRoot, targetPart = getClosestTarget()
+
+            local myFF = false
+            local targetFF = false
+            pcall(function()
+                local lf = FighterController and FighterController.LocalFighter
+                if lf and lf.Entity then
+                    myFF = lf.Entity:Get("IsInvincible") == true
+                end
+            end)
+            if targetPlayer then
+                pcall(function()
+                    local fighter = FighterController:GetFighter(targetPlayer)
+                    if fighter and fighter.Entity then
+                        targetFF = fighter.Entity:Get("IsInvincible") == true
+                    end
+                end)
+            end
+
+            local now = tick()
+            local isEscaping = getgenv().Config and getgenv().Config.AntiHit and (now >= antiHitStart and now < antiHitUntil)
+            local isAntiHitDelay = getgenv().Config and getgenv().Config.AntiHit and (now < antiHitStart)
+
+            local autoAttack = (getgenv().Config and getgenv().Config.AutoAttack ~= false)
+            local isManualClick = false
+            pcall(function()
+                if uis then
+                    isManualClick = uis:IsMouseButtonPressed(Enum.UserInputType.MouseButton1)
+                end
+            end)
+            local isAttackButtonHeld = (getgenv()._RageAttackHeld == true)
+            local canAttack = autoAttack or isAttackButtonHeld or isManualClick
+
+            local canTarget = getgenv().Config.Enabled
+                and canAttack
+                and (not isEscaping)
+                and (not isReloading)
+                and (not myFF)
+                and (tc == false or not targetFF)
+                and targetPlayer ~= nil
+                and targetRoot ~= nil
+                and targetPart ~= nil
+                and (not isPlayerParrying(targetPlayer))
+                and item ~= nil
+
+            local desyncCF
+            local kiciaTarget = nil
+            if canTarget then
+
+                local baseCFrame = targetRoot.CFrame
+                local p, y, r = baseCFrame:ToOrientation()
+                currentTargetPitch, currentTargetYaw, currentTargetRoll = p, y, r
+
+
+                local curSlot = getgenv().Config.WeaponSlot or "Primary"
+                if isKicia then
+                    -- Kicia: 接着パーツへ NoDelaySnap 方式でスナップ（オフセット無し）
+                    local kiciaPart = resolveKiciaAttachPart(targetPlayer.Character)
+                    if kiciaPart then
+                        local attachPos = kiciaPart.Position + Vector3.new(0, -0.7, 0.05)
+                        if curSlot == "Knife" then
+                            desyncCF = CFrame.new(attachPos) * (baseCFrame - baseCFrame.Position)
+                        elseif (attachPos - targetPart.Position).Magnitude > 0.001 then
+                            desyncCF = CFrame.lookAt(attachPos, targetPart.Position)
+                        else
+                            desyncCF = kiciaPart.CFrame
+                        end
+                        kiciaTarget = kiciaPart
+                    end
+                end
+                if not desyncCF then
+                local ox, oy, oz
+                if curSlot == "Knife" then
+                    ox = 0
+                    oy = 5
+                    oz = 0
+                else
+                    local offsets = (getgenv().Config.TPOffsets and getgenv().Config.TPOffsets[curSlot])
+                    ox = (offsets and offsets.X) or 0
+                    oy = (offsets and offsets.Y) or 5
+                    oz = (offsets and offsets.Z) or 0
+                end
+
+                local desyncPos = (baseCFrame * CFrame.new(ox, oy, oz)).Position
+                if curSlot == "Knife" then
+                    local lookTarget = Vector3.new(targetPart.Position.X, desyncPos.Y, targetPart.Position.Z)
+                    if (desyncPos - lookTarget).Magnitude > 0.001 then
+                        desyncCF = CFrame.new(desyncPos) * (baseCFrame - baseCFrame.Position)
+                    else
+                        desyncCF = CFrame.new(desyncPos) * (baseCFrame - baseCFrame.Position)
+                    end
+                else
+                    if (desyncPos - targetPart.Position).Magnitude > 0.001 then
+                        desyncCF = CFrame.lookAt(desyncPos, targetPart.Position)
+                    else
+                        desyncCF = CFrame.new(desyncPos) * (baseCFrame - baseCFrame.Position)
+                    end
+                end
+                end
+            else
+                currentTargetPitch, currentTargetYaw, currentTargetRoll = nil, nil, nil
+                kiciaReset(myRoot)
+                if getgenv().Config.Method == "KillRagers" then
+                    desyncCF = krStep(myRoot) or myRoot.CFrame
+                elseif tc == false then
+                    desyncCF = myRoot.CFrame + Vector3.new(0, 900000000, 0)
+                elseif getgenv().Config.DevMode then
+                    desyncCF = targetRoot and (targetRoot.CFrame + Vector3.new(0, 5, 0)) or myRoot.CFrame
+                else
+                    local randomDir = Vector3.new(
+                        math.random(-100, 100),
+                        math.random(-100, 100),
+                        math.random(-100, 100)
+                    ).Unit
+                    local cam = ws.CurrentCamera
+                    local camPos = cam and cam.CFrame.Position or Vector3.new(0, 0, 0)
+                    desyncCF = CFrame.new(camPos + randomDir * 7000000000000)
+                end
+            end
+            if canTarget or getgenv().Config.Method ~= "KillRagers" then kr.active = false end
+
+            local ffaOn = getgenv().FFA and getgenv().FFA.Want()
+            local ffaPickup = ffaOn and (tc == false) or false
+            if ffaOn then getgenv().FFA.Touch() end
+
+            local oldCF     = myRoot.CFrame
+            local oldVel    = myRoot.Velocity
+            local oldRotVel = myRoot.RotVelocity
+            myRoot.CFrame = desyncCF
+            if ffaPickup then getgenv().FFA.Move(desyncCF.Position) end
+            if kiciaTarget then
+                -- NoDelaySnap 方式: 物理レプリケーションルートを接着パーツに差し替え
+                if setsimulationradius_ then pcall(setsimulationradius_, math.huge, math.huge) end
+                local myChar = lplr.Character
+                if myChar then
+                    for _, p in ipairs(myChar:GetDescendants()) do
+                        if p:IsA("BasePart") then p.CanCollide = false end
+                    end
+                end
+                local tChar = kiciaTarget.Parent
+                if tChar then
+                    for _, p in ipairs(tChar:GetDescendants()) do
+                        if p:IsA("BasePart") then p.CanCollide = false end
+                    end
+                end
+                if kiciaLastPart ~= kiciaTarget then
+                    kiciaLastPart = kiciaTarget
+                    myRoot.AssemblyLinearVelocity = Vector3.zero
+                    myRoot.AssemblyAngularVelocity = Vector3.zero
+                    myRoot.Anchored = true
+                    kiciaSetRepRoot(myRoot, kiciaTarget)
+                    myRoot.Anchored = false
+                end
+                if not kiciaActive then
+                    kiciaActive = true
+                    pcall(function() if enum then repS.Remotes.Replication.Fighter.UpdateState:FireServer(enum:ToEnum("IsCrouching"), true) end end)
+                end
+                kiciaSetRepRoot(myRoot, kiciaTarget)
+                local kVel = kiciaTarget.AssemblyLinearVelocity
+                myRoot.AssemblyLinearVelocity = kVel
+                myRoot.AssemblyAngularVelocity = kiciaTarget.AssemblyAngularVelocity
+                pcall(function() myRoot.Velocity = kVel end)
+            elseif kiciaActive then
+                kiciaReset(myRoot)
+            end
+            currentDesyncCF = desyncCF
+            pcall(function() runS:UnbindFromRenderStep("__restore") end)
+            runS:BindToRenderStep("__restore", 101, function()
+                _fixId()
+                if myRoot then
+                    myRoot.CFrame    = oldCF
+                    myRoot.Velocity  = oldVel
+                    myRoot.RotVelocity = oldRotVel
+                end
+                pcall(function() runS:UnbindFromRenderStep("__restore") end)
+            end)
+
+            if (not canTarget) or isAntiHitDelay then
+                lastTarget = nil
+                tpStartTime = 0
+                if MechanicsController and getgenv().Config.WeaponSlot == "Knife" then
+                    pcall(function()
+                        MechanicsController:EquippedItemInput("FinishAiming")
+                    end)
+                end
+                return
+            end
+
+            currentTargetPart = targetPart
+            currentDesyncCF = desyncCF
+
+            if lastTarget ~= targetPlayer or tpStartTime == 0 then
+                lastTarget = targetPlayer
+                tpStartTime = tick()
+            end
+
+            local isKnife = (getgenv().Config.WeaponSlot == "Knife")
+            local minTpDelay = isKnife and 0.05 or ((autoAttack and 0.15) or 0.05)
+            if tick() - tpStartTime < minTpDelay then return end
+
+            if not canAttack then
+                if isKnife and MechanicsController then
+                    pcall(function()
+                        MechanicsController:EquippedItemInput("FinishAiming")
+                    end)
+                end
+                return
+            end
+
+            if tick() - lastFire < getgenv().Config.FireRate then return end
+            lastFire = tick()
+
+            if isKnife and MechanicsController then
+                pcall(function()
+                    MechanicsController:EquippedItemInput("StartAiming")
+                end)
+            end
+
+            local originPos = desyncCF.Position
+            local targetPos = targetPart.Position
+            local aimCF    = (isKnife and currentTargetYaw) and (CFrame.new(originPos) * CFrame.fromOrientation(currentTargetPitch or 0, currentTargetYaw, currentTargetRoll or 0)) or CFrame.lookAt(originPos, targetPos)
+            local randomOffset = Vector3.new(
+                (math.random() - 0.5) * 0.1,
+                (math.random() - 0.5) * 0.1,
+                (math.random() - 0.5) * 0.1
+            )
+            local aimedPos = targetPos + randomOffset
+            local objSpaceHeadOffset = targetPart.CFrame:ToObjectSpace(CFrame.new(aimedPos))
+            local cameradata = {}
+            cameradata[utf8.char(1)] = {
+                [utf8.char(0)] = util:EncodeCFrame(aimCF),
+                [utf8.char(1)] = util:EncodeCFrame(aimCF),
+                [utf8.char(2)] = targetPart,
+                [utf8.char(3)] = util:EncodeCFrame(objSpaceHeadOffset)
+            }
+            if isKnife and camRemote and currentTargetYaw then
+                pcall(function()
+                    local enc = util:EncodeCameraRotation(Vector2.new(currentTargetPitch or 0, currentTargetYaw))
+                    camRemote:FireServer(enc, nil)
+                end)
+            end
+
+            -- AntiHit: FireServer の前にタイマーをセット（撃つ前にTP予約）
+            if getgenv().Config and getgenv().Config.AntiHit then
+                local now = tick()
+                local stayDur = getgenv().Config.AntiHitStayDuration or 0.15
+                antiHitStart = now + stayDur
+                antiHitUntil = antiHitStart + (getgenv().Config.AntiHitDuration or 0.5)
+            end
+
+            repS.Remotes.Replication.Fighter.UseItem:FireServer(
+                item:Get("ObjectID"),
+                enum:ToEnum(isKnife and "StartAiming" or "StartShooting"),
+                cameradata,
+                nil
+            )
+        end)
+    end)
+
+
+end
+
 -- ========== ESP LOGIC (NewModpack) ==========
 -- DeflectingPlayers shared
 getgenv().DeflectingPlayers = DeflectingPlayers
@@ -4950,6 +5857,7 @@ getgenv()._KeittyHubSL_Cleanup = function()
     if _awDisable then pcall(_awDisable) end
     if _awConns then for _, c in ipairs(_awConns) do pcall(function() c:Disconnect() end) end end
     if _movCleanup then pcall(_movCleanup) end
+    if _rbCleanup then pcall(_rbCleanup) end
     if _chCleanup then pcall(_chCleanup) end
     if _uaCleanup then pcall(_uaCleanup) end
     if espSettings then espSettings.MasterEnabled = false end
