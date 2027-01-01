@@ -677,6 +677,7 @@ local Window = Starlight:CreateWindow({
 
 -- ========== CONFIG AUTO-REGISTRY ==========
 local _cfgItems = {}
+local _postLoadHooks = {}
 local _cfgSkipIds = { CFG_Name = true, CFG_ListLbl = true, CFG_List = true, CFG_AutoLbl = true }
 local function _colorToHex(col)
     if typeof(col) ~= "Color3" then return "FFFFFF" end
@@ -876,7 +877,7 @@ local function _wrapBox(box)
     local origLabel = box.CreateLabel
     if type(origLabel) == "function" then
         box.CreateLabel = function(self, ec, eidx)
-            local lblObj = origLabel(self, ec, eidx)
+            local lblObj = _wrapInlineColor(origLabel(self, ec, eidx))
             if lblObj and type(lblObj.AddDropdown) == "function" then
                 local origDD = lblObj.AddDropdown
                 lblObj.AddDropdown = function(lSelf, dc, didx)
@@ -3184,6 +3185,7 @@ do
     addDep(ChRight:CreateCheckbox({ Name = "Text Rainbow", CurrentValue = false, Callback = function(v) CH.TextRainbow = v end }, "CH_TxtRb"), function() return CH.Enabled and CH.ShowText end)
 
     syncChDeps()
+    _postLoadHooks[#_postLoadHooks + 1] = syncChDeps
 end
 
 -- ==================== MISC ====================
@@ -4802,6 +4804,7 @@ do
                 end
             end
         end
+        for _, fn in ipairs(_postLoadHooks) do pcall(fn) end
         return true
     end
 
