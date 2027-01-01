@@ -557,12 +557,16 @@ do
 end
 
 -- ========== FOV OVERLAY ==========
+local _fovParent = (gethui and gethui()) or CoreGui or lp:WaitForChild("PlayerGui")
+for _, ch in ipairs(_fovParent:GetChildren()) do
+    if ch:IsA("ScreenGui") and ch.Name == "KeittyHub_FOV_Gui" then ch:Destroy() end
+end
 local fovGui = Instance.new("ScreenGui")
 fovGui.Name = "KeittyHub_FOV_Gui"
 fovGui.ResetOnSpawn = false
 fovGui.IgnoreGuiInset = true
 fovGui.DisplayOrder = 999999
-pcall(function() fovGui.Parent = (gethui and gethui()) or CoreGui end)
+pcall(function() fovGui.Parent = _fovParent end)
 if not fovGui.Parent then fovGui.Parent = lp:WaitForChild("PlayerGui") end
 
 local fovMainFrame = Instance.new("Frame")
@@ -767,6 +771,7 @@ local function _wrapBox(box)
             if id and not _cfgSkipIds[id] and obj then
                 _cfgItems[id] = {
                     isEnable = (ec and ec.Name == "Enabled"),
+                    default = not not (ec and ec.CurrentValue),
                     get = function() return not not (obj.Values and obj.Values.CurrentValue) end,
                     set = function(v)
                         v = not not v
@@ -2761,12 +2766,16 @@ do
         TextRainbow = false,
     }
 
+    local _chParent = (gethui and gethui()) or CoreGui or lp:WaitForChild("PlayerGui")
+    for _, ch in ipairs(_chParent:GetChildren()) do
+        if ch:IsA("ScreenGui") and ch.Name == "KeittyHub_Crosshair_Gui" then ch:Destroy() end
+    end
     local chGui = Instance.new("ScreenGui")
     chGui.Name = "KeittyHub_Crosshair_Gui"
     chGui.ResetOnSpawn = false
     chGui.IgnoreGuiInset = true
     chGui.DisplayOrder = 999998
-    pcall(function() chGui.Parent = (gethui and gethui()) or CoreGui end)
+    pcall(function() chGui.Parent = _chParent end)
     if not chGui.Parent then chGui.Parent = lp:WaitForChild("PlayerGui") end
 
     local chRoot = Instance.new("Frame")
@@ -4799,8 +4808,12 @@ do
         if not okD or type(decoded) ~= "table" then return false end
         for pass = 1, 2 do
             for idx, item in pairs(_cfgItems) do
-                if (pass == 2) == (item.isEnable == true) and decoded[idx] ~= nil then
-                    pcall(item.set, decoded[idx])
+                if (pass == 2) == (item.isEnable == true) then
+                    if decoded[idx] ~= nil then
+                        pcall(item.set, decoded[idx])
+                    elseif item.default ~= nil then
+                        pcall(item.set, item.default)
+                    end
                 end
             end
         end
