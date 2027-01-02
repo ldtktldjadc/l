@@ -89,16 +89,18 @@ local FighterController = nil
 local CameraController = nil
 local SpectateController = nil
 
-pcall(function()
-    local ctrl = lp:WaitForChild("PlayerScripts", 5):WaitForChild("Controllers", 5)
-    local fc = ctrl:FindFirstChild("FighterController")
-    if fc then FighterController = require(fc) end
-    local cc = ctrl:FindFirstChild("CameraController")
-    if cc then CameraController = require(cc) end
-    local sc = ctrl:FindFirstChild("SpectateController")
-    if sc then SpectateController = require(sc) end
+task.spawn(function()
+    pcall(function()
+        local ctrl = lp:WaitForChild("PlayerScripts", 5):WaitForChild("Controllers", 5)
+        local fc = ctrl:FindFirstChild("FighterController")
+        if fc then FighterController = require(fc) end
+        local cc = ctrl:FindFirstChild("CameraController")
+        if cc then CameraController = require(cc) end
+        local sc = ctrl:FindFirstChild("SpectateController")
+        if sc then SpectateController = require(sc) end
+    end)
+    _fixId()
 end)
-_fixId()
 
 local AimLockSettings = {
     Enabled = false,
@@ -952,6 +954,7 @@ local MovementTab = CharSec:CreateTab({ Name = "Movement", Columns = 2 }, "Movem
 local MiscTab = MiscSec:CreateTab({ Name = "Misc", Columns = 2 }, "MiscTab")
 
 -- 1. AimLock
+task.wait()
 local AimTab = CombatSec:CreateTab({ Name = "AimLock", Columns = 2 }, "AimLockTab")
 local AimBox = AimTab:CreateGroupbox({ Name = "AimLock", Column = 1 }, "AL_Main")
 local abToggle = AimBox:CreateToggle({ Name = "Enabled", CurrentValue = false, Style = 2, Callback = function(v)
@@ -1449,6 +1452,7 @@ do
     getgenv()._RageAttackHeld = false
     local origFallenHeight = workspace.FallenPartsDestroyHeight
 
+    task.wait()
     local RageTab = CombatSec:CreateTab({ Name = "RageBot", Columns = 2 }, "RageBotTab")
     local RbLeft = RageTab:CreateGroupbox({ Name = "RageBot", Column = 1 }, "RB_Main")
     local RbRight = RageTab:CreateGroupbox({ Name = "Offsets & AntiHit", Column = 2 }, "RB_Off")
@@ -3235,7 +3239,7 @@ local _espTabPage = nil
 do
     local guiHost = Starlight and Starlight.Instance
     local mainHost = (Window and Window.Instance) or (Starlight and Starlight.Window and Starlight.Window.Instance)
-    if guiHost or mainHost then
+    if (guiHost or mainHost) and not UserInputService.TouchEnabled then
         local pvWrap = Instance.new("Frame")
         pvWrap.Name = "ESP_PreviewWrap"
         pvWrap.BackgroundTransparency = 1
@@ -3250,16 +3254,18 @@ do
         pv.Name = "ESP_PreviewPanel"
         pv.BackgroundColor3 = Color3.fromRGB(23, 25, 29)
         pv.BorderSizePixel = 0
-        pcall(function()
-            local pvSh = Instance.new("UIShadow")
-            pvSh.Name = "UIShadow"
-            pvSh.Color = Color3.fromRGB(0, 0, 0)
-            pvSh.Transparency = 0.4
-            pvSh.BlurRadius = UDim.new(0, 22)
-            pvSh.Offset = UDim2.new(0, 0, 0, 6)
-            pcall(function() pvSh.ShowBehindParent = false end)
-            pvSh.Parent = pv
-        end)
+        if not (UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled) then
+            pcall(function()
+                local pvSh = Instance.new("UIShadow")
+                pvSh.Name = "UIShadow"
+                pvSh.Color = Color3.fromRGB(0, 0, 0)
+                pvSh.Transparency = 0.4
+                pvSh.BlurRadius = UDim.new(0, 22)
+                pvSh.Offset = UDim2.new(0, 0, 0, 6)
+                pcall(function() pvSh.ShowBehindParent = false end)
+                pvSh.Parent = pv
+            end)
+        end
         pv.Size = UDim2.fromScale(1, 1)
         pv.ClipsDescendants = true
         pv.ZIndex = 65
@@ -3377,32 +3383,40 @@ do
             return m
         end
 
-        task.spawn(function()
-            local ok, rig = pcall(function()
-                return Players:CreateHumanoidModelFromUserId(lp.UserId)
-            end)
-            local mdl = (ok and rig and rig:IsA("Model")) and rig or buildFallback3D()
-            for _, d in ipairs(mdl:GetDescendants()) do
-                if d:IsA("Script") or d:IsA("LocalScript") then
-                    d:Destroy()
-                elseif d:IsA("BasePart") then
-                    d.CanCollide = false
+        local pvModelLoading = false
+        local function ensurePvModel()
+            if pvModel or pvModelLoading then return end
+            pvModelLoading = true
+            task.spawn(function()
+                local ok, rig = pcall(function()
+                    return Players:CreateHumanoidModelFromUserId(lp.UserId)
+                end)
+                local mdl = (ok and rig and rig:IsA("Model")) and rig or buildFallback3D()
+                for _, d in ipairs(mdl:GetDescendants()) do
+                    if d:IsA("Script") or d:IsA("LocalScript") then
+                        d:Destroy()
+                    elseif d:IsA("BasePart") then
+                        d.CanCollide = false
+                    end
                 end
-            end
-            local hrp = mdl:FindFirstChild("HumanoidRootPart") or mdl.PrimaryPart or mdl:FindFirstChildWhichIsA("BasePart")
-            if hrp then
-                mdl.PrimaryPart = hrp
-                hrp.Anchored = true
-            end
-            mdl.Parent = worldMdl
-            task.wait(0.05)
-            local bbCF, bbSize = mdl:GetBoundingBox()
-            pvCenter = bbCF.Position
-            local h = math.max(bbSize.Y, 4.5)
-            local halfFov = math.rad(vpCam.FieldOfView * 0.5)
-            pvCamDist = (h * 0.58) / math.tan(halfFov)
-            vpCam.CFrame = CFrame.lookAt(pvCenter + Vector3.new(0, 0.15, pvCamDist), pvCenter)
-            pvModel = mdl
+                local hrp = mdl:FindFirstChild("HumanoidRootPart") or mdl.PrimaryPart or mdl:FindFirstChildWhichIsA("BasePart")
+                if hrp then
+                    mdl.PrimaryPart = hrp
+                    hrp.Anchored = true
+                end
+                mdl.Parent = worldMdl
+                task.wait(0.05)
+                local bbCF, bbSize = mdl:GetBoundingBox()
+                pvCenter = bbCF.Position
+                local h = math.max(bbSize.Y, 4.5)
+                local halfFov = math.rad(vpCam.FieldOfView * 0.5)
+                pvCamDist = (h * 0.58) / math.tan(halfFov)
+                vpCam.CFrame = CFrame.lookAt(pvCenter + Vector3.new(0, 0.15, pvCamDist), pvCenter)
+                pvModel = mdl
+            end)
+        end
+        _espPreviewConns[#_espPreviewConns + 1] = pvWrap:GetPropertyChangedSignal("Visible"):Connect(function()
+            if pvWrap.Visible then ensurePvModel() end
         end)
 
         _espPreviewConns[#_espPreviewConns + 1] = RunService.RenderStepped:Connect(function(dt)
@@ -3610,6 +3624,7 @@ local function _syncEspMaster()
     _updateEspPreview()
 end
 
+task.wait()
 local EspTab = VisSec:CreateTab({ Name = "ESP", Columns = 2 }, "EspTab")
 _espTabPage = EspTab and EspTab.Instances and EspTab.Instances.Page
 if _espTabPage then
@@ -4074,6 +4089,7 @@ do
     end
 
     -- UI Construction with automatic conditional visibility
+    task.wait()
     local ChTab = VisSec:CreateTab({ Name = "Crosshair", Columns = 2 }, "CrosshairTab")
     local ChLeft = ChTab:CreateGroupbox({ Name = "Crosshair", Column = 1 }, "VIS_CH_Main")
     local ChRight = ChTab:CreateGroupbox({ Name = "Animation & Effects", Column = 2 }, "VIS_CH_Anim")
@@ -4574,6 +4590,7 @@ do
         if snowPart and snowPart.Parent then pcall(function() snowPart:Destroy() end) end
     end
 
+    task.wait()
     local WorldTab = VisSec:CreateTab({ Name = "World", Columns = 2 }, "WorldTab")
     local WLeft = WorldTab:CreateGroupbox({ Name = "Lighting Control", Column = 1 }, "VIS_WorldLight")
     local ResBox = WorldTab:CreateGroupbox({ Name = "Resolution", Column = 1 }, "VIS_Res")
@@ -4714,6 +4731,7 @@ do
 end
 
 -- 5. ViewModel (placeholder + Unlock All)
+task.wait()
 local ViewModelTab = VisSec:CreateTab({ Name = "ViewModel", Columns = 2 }, "ViewModelTab")
 local VmBox = ViewModelTab:CreateGroupbox({ Name = "ViewModel", Column = 1 }, "VIS_VM")
 VmBox:CreateParagraph({ Name = "ViewModel", Content = "Coming soon." }, "VM_Placeholder")
@@ -6410,6 +6428,7 @@ do
 end
 
 -- ==================== SETTINGS ====================
+task.wait()
 local SetTab = SetSec:CreateTab({ Name = "Settings", Columns = 2 }, "SettingTab")
 
 local MenuBox = SetTab:CreateGroupbox({ Name = "Menu", Column = 1 }, "SET_Menu")
@@ -6493,6 +6512,8 @@ do
         if not okR or type(raw) ~= "string" then return false end
         local okD, decoded = pcall(HttpService.JSONDecode, HttpService, raw)
         if not okD or type(decoded) ~= "table" then return false end
+        local step = 0
+        local canYield = type(coroutine.isyieldable) == "function" and coroutine.isyieldable()
         for pass = 1, 2 do
             for idx, item in pairs(_cfgItems) do
                 if (pass == 2) == (item.isEnable == true) then
@@ -6501,6 +6522,8 @@ do
                     elseif item.default ~= nil then
                         pcall(item.set, item.default)
                     end
+                    step += 1
+                    if canYield and (step % 25 == 0) then task.wait() end
                 end
             end
         end
