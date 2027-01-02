@@ -3195,26 +3195,29 @@ do
 
         local pv = Instance.new("Frame")
         pv.Name = "ESP_PreviewPanel"
-        pv.BackgroundColor3 = Color3.fromRGB(11, 12, 16)
+        pv.BackgroundColor3 = Color3.fromRGB(23, 25, 29)
         pv.BorderSizePixel = 0
         pv.Size = UDim2.fromScale(1, 1)
         pv.ClipsDescendants = true
         pv.ZIndex = 65
         pv.Parent = pvWrap
 
-        local pvTopLine = Instance.new("Frame")
-        pvTopLine.Size = UDim2.new(1, 0, 0, 2)
-        pvTopLine.BackgroundColor3 = Color3.new(1, 1, 1)
-        pvTopLine.BackgroundTransparency = 0.25
-        pvTopLine.BorderSizePixel = 0
-        pvTopLine.ZIndex = 24
-        pvTopLine.Parent = pv
-        local pvTopGrad = Instance.new("UIGradient")
-        pvTopGrad.Color = ColorSequence.new({
-            ColorSequenceKeypoint.new(0, Color3.fromRGB(196, 152, 255)),
-            ColorSequenceKeypoint.new(1, Color3.fromRGB(112, 210, 245)),
+        local pvCorner = Instance.new("UICorner")
+        pvCorner.CornerRadius = UDim.new(0, 12)
+        pvCorner.Parent = pv
+        local pvStroke = Instance.new("UIStroke")
+        pvStroke.Color = Color3.new(1, 1, 1)
+        pvStroke.Transparency = 0.58
+        pvStroke.Thickness = 1
+        pvStroke.Parent = pv
+        local pvStrokeGrad = Instance.new("UIGradient")
+        pvStrokeGrad.Rotation = 45
+        pvStrokeGrad.Color = ColorSequence.new({
+            ColorSequenceKeypoint.new(0, Color3.fromRGB(241, 212, 251)),
+            ColorSequenceKeypoint.new(0.5, Color3.fromRGB(187, 192, 225)),
+            ColorSequenceKeypoint.new(1, Color3.fromRGB(195, 227, 242)),
         })
-        pvTopGrad.Parent = pvTopLine
+        pvStrokeGrad.Parent = pvStroke
 
         local function syncPreviewPos()
             if not (pvWrap and pvWrap.Parent and mainHost and mainHost.Parent) then return end
@@ -3244,29 +3247,21 @@ do
             task.defer(syncPreviewPos)
         end
 
-        local pvCorner = Instance.new("UICorner")
-        pvCorner.CornerRadius = UDim.new(0, 8)
-        pvCorner.Parent = pv
-        local pvStroke = Instance.new("UIStroke")
-        pvStroke.Color = Color3.fromRGB(40, 42, 50)
-        pvStroke.Thickness = 1
-        pvStroke.Parent = pv
-
         local hdr = Instance.new("Frame")
-        hdr.BackgroundColor3 = Color3.fromRGB(22, 23, 26)
+        hdr.BackgroundColor3 = Color3.fromRGB(27, 29, 33)
         hdr.BorderSizePixel = 0
         hdr.Size = UDim2.new(1, 0, 0, 30)
         hdr.ZIndex = 21
         hdr.Parent = pv
         local hdrCorner = Instance.new("UICorner")
-        hdrCorner.CornerRadius = UDim.new(0, 8)
+        hdrCorner.CornerRadius = UDim.new(0, 12)
         hdrCorner.Parent = hdr
         local hdrTitle = Instance.new("TextLabel")
         hdrTitle.BackgroundTransparency = 1
         hdrTitle.Size = UDim2.fromScale(1, 1)
         hdrTitle.Font = Enum.Font.GothamBold
         hdrTitle.TextSize = 11
-        hdrTitle.TextColor3 = Color3.fromRGB(200, 205, 215)
+        hdrTitle.TextColor3 = Color3.fromRGB(255, 255, 255)
         hdrTitle.Text = "ESP PREVIEW (3D)"
         hdrTitle.ZIndex = 22
         hdrTitle.Parent = hdr
