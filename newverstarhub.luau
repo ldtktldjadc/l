@@ -3162,13 +3162,28 @@ do
     if guiHost or mainHost then
         local pv = Instance.new("Frame")
         pv.Name = "ESP_PreviewPanel"
-        pv.BackgroundColor3 = Color3.fromRGB(17, 18, 21)
+        pv.BackgroundColor3 = Color3.fromRGB(11, 12, 16)
         pv.BorderSizePixel = 0
         pv.Size = UDim2.fromOffset(210, 320)
+        pv.ClipsDescendants = true
         pv.Visible = false
         pv.ZIndex = 65
         pv.Parent = guiHost or mainHost
         _espPreviewFrame = pv
+
+        local pvTopLine = Instance.new("Frame")
+        pvTopLine.Size = UDim2.new(1, 0, 0, 2)
+        pvTopLine.BackgroundColor3 = Color3.new(1, 1, 1)
+        pvTopLine.BackgroundTransparency = 0.25
+        pvTopLine.BorderSizePixel = 0
+        pvTopLine.ZIndex = 24
+        pvTopLine.Parent = pv
+        local pvTopGrad = Instance.new("UIGradient")
+        pvTopGrad.Color = ColorSequence.new({
+            ColorSequenceKeypoint.new(0, Color3.fromRGB(196, 152, 255)),
+            ColorSequenceKeypoint.new(1, Color3.fromRGB(112, 210, 245)),
+        })
+        pvTopGrad.Parent = pvTopLine
 
         local function syncPreviewPos()
             if not (pv and pv.Parent and mainHost and mainHost.Parent) then return end
