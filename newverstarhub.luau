@@ -3636,7 +3636,7 @@ tHpChk:AddColorPicker({ Name = "Team HP Color", CurrentValue = Color3.fromRGB(50
 local tTrChk = TeamEspBox:CreateCheckbox({ Name = "Team Tracer", CurrentValue = false, Callback = function(v) teamEspSettings.Tracer = v; _updateEspPreview() end }, "TESP_Tracer")
 tTrChk:AddColorPicker({ Name = "Team Tracer Color", CurrentValue = Color3.fromRGB(0, 200, 255), Callback = function(c) teamEspSettings.TracerColor = c end }, "TESP_Tracer_Color")
 
--- 2. Resolution
+-- Resolution state (UI placed in Visuals -> World tab)
 local resEnabled = false
 local resRatio = 0.75
 RunService.RenderStepped:Connect(function()
@@ -3645,11 +3645,6 @@ RunService.RenderStepped:Connect(function()
     if not cam then return end
     cam.CFrame = cam.CFrame * CFrame.new(0, 0, 0, 1, 0, 0, 0, resRatio, 0, 0, 0, 1)
 end)
-
-local ResTab = VisSec:CreateTab({ Name = "Resolution", Columns = 1 }, "ResTab")
-local ResBox = ResTab:CreateGroupbox({ Name = "Resolution", Column = 1 }, "VIS_Res")
-ResBox:CreateCheckbox({ Name = "Stretch Resolution", CurrentValue = false, Callback = function(v) resEnabled = v end }, "RES_Enabled")
-ResBox:CreateSlider({ Name = "Stretch Scale", Range = { 0.3, 1.5 }, Increment = 0.05, CurrentValue = 0.75, Callback = function(v) resRatio = v end }, "RES_Scale")
 
 -- 3. Custom Crosshair (Ultra-Customizable + Conditional Controls)
 local _chCleanup = nil
@@ -4146,12 +4141,13 @@ do
     _postLoadHooks[#_postLoadHooks + 1] = syncChDeps
 end
 
--- 4. World (Lighting Control with override-protection + Snow from NewModpack)
+-- 4. World (Expanded Lighting Control + Resolution + Sky Changer + PostFX + Snow, full override protection)
 local _worldCleanup = nil
 do
     local Lighting = game:GetService("Lighting")
     local WORLD_PROPS = {
-        "Brightness", "ExposureCompensation", "ClockTime", "GlobalShadows", "ShadowSoftness",
+        "Brightness", "ExposureCompensation", "ClockTime", "GeographicLatitude",
+        "GlobalShadows", "ShadowSoftness",
         "EnvironmentDiffuseScale", "EnvironmentSpecularScale",
         "FogStart", "FogEnd", "Ambient", "OutdoorAmbient", "ColorShift_Top", "ColorShift_Bottom", "FogColor",
     }
@@ -4164,16 +4160,138 @@ do
 
     local lightOn = false
     local fullbrightOn = false
+    local noFogOn = false
+    local noCloudsOn = false
+    local removeAtmoOn = false
+    local skyOn = false
+    local skyChoice = "Default"
+    local skyCelestial = false
+    local skyStars = 0
+    local skyCustomId = ""
     local applyingLight = false
     local worldConns = {}
 
+    local C3 = Color3.fromRGB
+    local FACES = { "Bk", "Dn", "Ft", "Lf", "Rt", "Up" }
+    local function mkFaces(bk, dn, ft, lf, rt, up)
+        return { Bk = bk, Dn = dn, Ft = ft, Lf = lf, Rt = rt, Up = up }
+    end
+    local function sameFace(id)
+        return { Bk = id, Dn = id, Ft = id, Lf = id, Rt = id, Up = id }
+    end
+
+    local SKY_PRESETS = {
+        ["Default"] = mkFaces("rbxassetid://6444884337","rbxassetid://6444884785","rbxassetid://6444884337","rbxassetid://6444884337","rbxassetid://6444884337","rbxassetid://6412503613"),
+        ["Classic Roblox"] = mkFaces("rbxasset://textures/sky/sky512_bk.tex","rbxasset://textures/sky/sky512_dn.tex","rbxasset://textures/sky/sky512_ft.tex","rbxasset://textures/sky/sky512_lf.tex","rbxasset://textures/sky/sky512_rt.tex","rbxasset://textures/sky/sky512_up.tex"),
+        ["GraySky"] = mkFaces("rbxassetid://7123754562","rbxassetid://7123756028","rbxassetid://7123757422","rbxassetid://7123758897","rbxassetid://7123760563","rbxassetid://7123762364"),
+        ["Deep Space"] = mkFaces("rbxassetid://159248188","rbxassetid://159248183","rbxassetid://159248187","rbxassetid://159248173","rbxassetid://159248192","rbxassetid://159248176"),
+        ["Space"] = mkFaces("rbxassetid://149397692","rbxassetid://149397686","rbxassetid://149397697","rbxassetid://149397684","rbxassetid://149397688","rbxassetid://149397702"),
+        ["Vaporwave"] = mkFaces("rbxassetid://1417494030","rbxassetid://1417494146","rbxassetid://1417494253","rbxassetid://1417494402","rbxassetid://1417494499","rbxassetid://1417494643"),
+        ["VibeNight"] = mkFaces("rbxassetid://5084575798","rbxassetid://5084575916","rbxassetid://5103949679","rbxassetid://5103948542","rbxassetid://5103948784","rbxassetid://5084576400"),
+        ["Night"] = mkFaces("rbxassetid://48020371","rbxassetid://48020144","rbxassetid://48020234","rbxassetid://48020211","rbxassetid://48020254","rbxassetid://48020383"),
+        ["Pink Sky"] = mkFaces("rbxassetid://271042516","rbxassetid://271077243","rbxassetid://271042556","rbxassetid://271042310","rbxassetid://271042467","rbxassetid://271077958"),
+        ["PurpleDay"] = mkFaces("rbxassetid://296908715","rbxassetid://296908724","rbxassetid://296908740","rbxassetid://296908755","rbxassetid://296908764","rbxassetid://296908769"),
+        ["PurpleSplash"] = mkFaces("rbxassetid://8539982183","rbxassetid://8539981943","rbxassetid://8539981721","rbxassetid://8539981424","rbxassetid://8539980766","rbxassetid://8539981085"),
+        ["RedNight"] = mkFaces("rbxassetid://401664839","rbxassetid://401664862","rbxassetid://401664960","rbxassetid://401664881","rbxassetid://401664901","rbxassetid://401664936"),
+        ["Abyssal Blues"] = mkFaces("rbxassetid://16269815885","rbxassetid://16269839652","rbxassetid://16269798011","rbxassetid://16269813852","rbxassetid://16269814948","rbxassetid://16269829700"),
+        ["Green Sky"] = mkFaces("rbxassetid://921882045","rbxassetid://921881907","rbxassetid://921882121","rbxassetid://921881811","rbxassetid://921881989","rbxassetid://921882259"),
+        ["Snowy"] = mkFaces("rbxassetid://155657655","rbxassetid://155674246","rbxassetid://155657609","rbxassetid://155657671","rbxassetid://155657619","rbxassetid://155674931"),
+        ["WallsOfAutumn"] = mkFaces("rbxassetid://7123244709","rbxassetid://7123246497","rbxassetid://7123255895","rbxassetid://7123257992","rbxassetid://7123279103","rbxassetid://7123281828"),
+        ["Oblivion"] = mkFaces("rbxassetid://7123654189","rbxassetid://7123657455","rbxassetid://7123662047","rbxassetid://7123664533","rbxassetid://7123666598","rbxassetid://7123668994"),
+        ["Minecraft"] = mkFaces("rbxassetid://1876545003","rbxassetid://1876544331","rbxassetid://1876542941","rbxassetid://1876543392","rbxassetid://1876543764","rbxassetid://1876544642"),
+    }
+    local SKY_LIST = {
+        "Default", "Classic Roblox", "GraySky", "Deep Space", "Space",
+        "Vaporwave", "VibeNight", "Night", "Pink Sky", "PurpleDay", "PurpleSplash",
+        "RedNight", "Abyssal Blues", "Green Sky", "Snowy", "WallsOfAutumn", "Oblivion", "Minecraft", "Custom",
+    }
+
+    local function normSkyId(raw)
+        local n = tostring(raw or ""):gsub("%D", "")
+        return (#n > 0) and ("rbxassetid://" .. n) or ""
+    end
+
+    local mySky = nil
+    local hiddenSkyObjs = {}
+    local cloudsDisabledByUs = false
+
+    local function enforceSkyAndEnv()
+        if skyOn then
+            local faces = (skyChoice == "Custom") and sameFace(normSkyId(skyCustomId)) or (SKY_PRESETS[skyChoice] or SKY_PRESETS["Default"])
+
+            for _, c in ipairs(Lighting:GetChildren()) do
+                if c:IsA("Sky") and c ~= mySky then
+                    if not table.find(hiddenSkyObjs, c) then hiddenSkyObjs[#hiddenSkyObjs + 1] = c end
+                    pcall(function() c.Parent = nil end)
+                elseif c:IsA("Atmosphere") and removeAtmoOn then
+                    if not table.find(hiddenSkyObjs, c) then hiddenSkyObjs[#hiddenSkyObjs + 1] = c end
+                    pcall(function() c.Parent = nil end)
+                end
+            end
+
+            local needNew = (not mySky) or (mySky.Parent ~= Lighting)
+            if not needNew then
+                for _, f in ipairs(FACES) do
+                    if mySky["Skybox" .. f] ~= (faces[f] or "") then needNew = true; break end
+                end
+            end
+            if needNew then
+                if mySky then pcall(function() mySky:Destroy() end); mySky = nil end
+                mySky = Instance.new("Sky")
+                mySky.Name = "KeittySky"
+                for _, f in ipairs(FACES) do mySky["Skybox" .. f] = faces[f] or "" end
+                mySky.CelestialBodiesShown = skyCelestial
+                mySky.StarCount = skyStars
+                mySky.Parent = Lighting
+            else
+                if mySky.CelestialBodiesShown ~= skyCelestial then mySky.CelestialBodiesShown = skyCelestial end
+                if mySky.StarCount ~= skyStars then mySky.StarCount = skyStars end
+            end
+
+            if noCloudsOn then
+                local terrain = workspace.Terrain
+                local clouds = terrain and terrain:FindFirstChildOfClass("Clouds")
+                if clouds and clouds.Enabled then cloudsDisabledByUs = true; clouds.Enabled = false end
+            elseif cloudsDisabledByUs then
+                local terrain = workspace.Terrain
+                local clouds = terrain and terrain:FindFirstChildOfClass("Clouds")
+                if clouds then clouds.Enabled = true end
+                cloudsDisabledByUs = false
+            end
+        else
+            if mySky then pcall(function() mySky:Destroy() end); mySky = nil end
+            if removeAtmoOn then
+                for _, c in ipairs(Lighting:GetChildren()) do
+                    if c:IsA("Atmosphere") then
+                        if not table.find(hiddenSkyObjs, c) then hiddenSkyObjs[#hiddenSkyObjs + 1] = c end
+                        pcall(function() c.Parent = nil end)
+                    end
+                end
+            elseif #hiddenSkyObjs > 0 then
+                for _, c in ipairs(hiddenSkyObjs) do pcall(function() c.Parent = Lighting end) end
+                table.clear(hiddenSkyObjs)
+            end
+            if noCloudsOn then
+                local terrain = workspace.Terrain
+                local clouds = terrain and terrain:FindFirstChildOfClass("Clouds")
+                if clouds and clouds.Enabled then cloudsDisabledByUs = true; clouds.Enabled = false end
+            elseif cloudsDisabledByUs then
+                local terrain = workspace.Terrain
+                local clouds = terrain and terrain:FindFirstChildOfClass("Clouds")
+                if clouds then clouds.Enabled = true end
+                cloudsDisabledByUs = false
+            end
+        end
+    end
+
     local function applyLightingAll()
-        if not lightOn and not fullbrightOn then return end
+        if not lightOn and not fullbrightOn and not noFogOn then return end
         applyingLight = true
         for _, p in ipairs(WORLD_PROPS) do
-            local target = lv[p]
+            local target = lightOn and lv[p] or nil
+            if noFogOn and p == "FogEnd" then target = 100000 end
             if fullbrightOn then
-                if p == "Brightness" then target = math.max(lv.Brightness or 2, 3)
+                if p == "Brightness" then target = math.max(tonumber(target) or 2, 3)
                 elseif p == "ClockTime" then target = 14
                 elseif p == "GlobalShadows" then target = false
                 elseif p == "Ambient" or p == "OutdoorAmbient" then target = Color3.fromRGB(220, 220, 220)
@@ -4199,49 +4317,93 @@ do
         applyingLight = false
     end
 
-    -- Instant property-change override guard + Heartbeat fallback guard
+    -- Instant override guards for Lighting properties + Sky/Atmosphere children
     for _, p in ipairs(WORLD_PROPS) do
         local ok, sig = pcall(function() return Lighting:GetPropertyChangedSignal(p) end)
         if ok and sig then
             worldConns[#worldConns + 1] = sig:Connect(function()
-                if applyingLight or (not lightOn and not fullbrightOn) then return end
-                applyLightingAll()
+                if applyingLight then return end
+                if lightOn or fullbrightOn or noFogOn or skyOn then applyLightingAll() end
             end)
         end
     end
-    local lastWorldCheck = 0
-    worldConns[#worldConns + 1] = RunService.Heartbeat:Connect(function()
-        if not lightOn and not fullbrightOn then return end
-        local now = os.clock()
-        if now - lastWorldCheck < 0.15 then return end
-        lastWorldCheck = now
-        applyLightingAll()
+    worldConns[#worldConns + 1] = Lighting.ChildAdded:Connect(function(ch)
+        if (skyOn or removeAtmoOn) and ch ~= mySky and (ch:IsA("Sky") or ch:IsA("Atmosphere")) then
+            task.defer(enforceSkyAndEnv)
+        end
+    end)
+    worldConns[#worldConns + 1] = Lighting.ChildRemoved:Connect(function(ch)
+        if skyOn and ch == mySky then
+            task.defer(enforceSkyAndEnv)
+        end
     end)
 
-    -- Color Correction & Snow (from NewModpack)
+    -- Post Processing & Snow state
     local envState = {
         CCEnabled = false,
         CCTint = Color3.fromRGB(160, 100, 255),
+        CCBrightness = 0,
         CCSaturation = 0.6,
         CCContrast = 0.2,
+        BloomEnabled = false,
+        BloomIntensity = 0.8,
+        BloomSize = 24,
+        BloomThreshold = 1.2,
+        SunRaysEnabled = false,
+        SunRaysIntensity = 0.25,
+        SunRaysSpread = 0.8,
+        DofEnabled = false,
+        DofFocus = 45,
+        DofFar = 0.35,
         SnowEnabled = false,
         SnowColor = Color3.fromRGB(255, 255, 255),
         SnowRate = 10000,
         SnowSpeed = 30,
     }
 
-    local function updateCC()
+    local function updatePostFX()
         local cc = Lighting:FindFirstChild("KETYCorrection")
         if not cc and envState.CCEnabled then
-            cc = Instance.new("ColorCorrectionEffect")
-            cc.Name = "KETYCorrection"
-            cc.Parent = Lighting
+            cc = Instance.new("ColorCorrectionEffect"); cc.Name = "KETYCorrection"; cc.Parent = Lighting
         end
         if cc then
             cc.Enabled = envState.CCEnabled
             cc.TintColor = envState.CCTint
+            cc.Brightness = envState.CCBrightness
             cc.Saturation = envState.CCSaturation
             cc.Contrast = envState.CCContrast
+        end
+
+        local bl = Lighting:FindFirstChild("KETYBloom")
+        if not bl and envState.BloomEnabled then
+            bl = Instance.new("BloomEffect"); bl.Name = "KETYBloom"; bl.Parent = Lighting
+        end
+        if bl then
+            bl.Enabled = envState.BloomEnabled
+            bl.Intensity = envState.BloomIntensity
+            bl.Size = envState.BloomSize
+            bl.Threshold = envState.BloomThreshold
+        end
+
+        local sr = Lighting:FindFirstChild("KETYSunRays")
+        if not sr and envState.SunRaysEnabled then
+            sr = Instance.new("SunRaysEffect"); sr.Name = "KETYSunRays"; sr.Parent = Lighting
+        end
+        if sr then
+            sr.Enabled = envState.SunRaysEnabled
+            sr.Intensity = envState.SunRaysIntensity
+            sr.Spread = envState.SunRaysSpread
+        end
+
+        local dof = Lighting:FindFirstChild("KETYDoF")
+        if not dof and envState.DofEnabled then
+            dof = Instance.new("DepthOfFieldEffect"); dof.Name = "KETYDoF"; dof.Parent = Lighting
+        end
+        if dof then
+            dof.Enabled = envState.DofEnabled
+            dof.FocusDistance = envState.DofFocus
+            dof.FarIntensity = envState.DofFar
+            dof.NearIntensity = 0
         end
     end
 
@@ -4304,21 +4466,34 @@ do
         end
     end
 
+    local lastWorldCheck = 0
+    worldConns[#worldConns + 1] = RunService.Heartbeat:Connect(function()
+        local now = os.clock()
+        if now - lastWorldCheck < 0.2 then return end
+        lastWorldCheck = now
+        if lightOn or fullbrightOn or noFogOn or skyOn then applyLightingAll() end
+        if skyOn or noCloudsOn or removeAtmoOn then enforceSkyAndEnv() end
+        if envState.CCEnabled or envState.BloomEnabled or envState.SunRaysEnabled or envState.DofEnabled then updatePostFX() end
+    end)
+
     _worldCleanup = function()
-        lightOn = false
-        fullbrightOn = false
-        envState.CCEnabled = false
-        envState.SnowEnabled = false
+        lightOn, fullbrightOn, noFogOn, noCloudsOn, removeAtmoOn, skyOn = false, false, false, false, false, false
+        envState.CCEnabled, envState.BloomEnabled, envState.SunRaysEnabled, envState.DofEnabled, envState.SnowEnabled = false, false, false, false, false
         for _, c in ipairs(worldConns) do pcall(function() c:Disconnect() end) end
+        enforceSkyAndEnv()
         restoreLightingAll()
-        local cc = Lighting:FindFirstChild("KETYCorrection")
-        if cc then pcall(function() cc:Destroy() end) end
+        for _, fxName in ipairs({ "KETYCorrection", "KETYBloom", "KETYSunRays", "KETYDoF" }) do
+            local fx = Lighting:FindFirstChild(fxName)
+            if fx then pcall(function() fx:Destroy() end) end
+        end
         if snowPart and snowPart.Parent then pcall(function() snowPart:Destroy() end) end
     end
 
     local WorldTab = VisSec:CreateTab({ Name = "World", Columns = 2 }, "WorldTab")
     local WLeft = WorldTab:CreateGroupbox({ Name = "Lighting Control", Column = 1 }, "VIS_WorldLight")
-    local WRight = WorldTab:CreateGroupbox({ Name = "Environment & Snow", Column = 2 }, "VIS_WorldEnv")
+    local ResBox = WorldTab:CreateGroupbox({ Name = "Resolution", Column = 1 }, "VIS_Res")
+    local WSky = WorldTab:CreateGroupbox({ Name = "Sky Changer", Column = 2 }, "VIS_WorldSky")
+    local WRight = WorldTab:CreateGroupbox({ Name = "Post Processing & Snow", Column = 2 }, "VIS_WorldEnv")
 
     local wDeps = {}
     local function addWDep(obj, condFn)
@@ -4346,18 +4521,30 @@ do
         end)
     end
 
+    -- Left Column 1: Lighting Control
     WLeft:CreateCheckbox({ Name = "Custom Lighting", CurrentValue = false, Callback = function(v)
         lightOn = v
-        if v or fullbrightOn then applyLightingAll() else restoreLightingAll() end
+        if v or fullbrightOn or noFogOn or skyOn then applyLightingAll() else restoreLightingAll() end
         syncWDeps()
     end }, "WLD_LightOn")
     WLeft:CreateCheckbox({ Name = "Fullbright", CurrentValue = false, Callback = function(v)
         fullbrightOn = v
-        if v or lightOn then applyLightingAll() else restoreLightingAll() end
+        if v or lightOn or noFogOn or skyOn then applyLightingAll() else restoreLightingAll() end
     end }, "WLD_Fullbright")
+    WLeft:CreateCheckbox({ Name = "No Fog", CurrentValue = false, Callback = function(v)
+        noFogOn = v
+        if v or lightOn or fullbrightOn or skyOn then applyLightingAll() else restoreLightingAll() end
+    end }, "WLD_NoFog")
+    WLeft:CreateCheckbox({ Name = "No Clouds", CurrentValue = false, Callback = function(v)
+        noCloudsOn = v; enforceSkyAndEnv()
+    end }, "WLD_NoClouds")
+    WLeft:CreateCheckbox({ Name = "Remove Atmosphere", CurrentValue = false, Callback = function(v)
+        removeAtmoOn = v; enforceSkyAndEnv()
+    end }, "WLD_RemAtmo")
 
     addWDep(WLeft:CreateSlider({ Name = "Brightness", Range = { 0, 10 }, Increment = 0.1, CurrentValue = tonumber(lv.Brightness) or 2, Callback = function(v) lv.Brightness = v; applyLightingAll() end }, "WLD_Bright"), function() return lightOn end)
     addWDep(WLeft:CreateSlider({ Name = "ClockTime", Range = { 0, 24 }, Increment = 0.2, CurrentValue = tonumber(lv.ClockTime) or 14, Callback = function(v) lv.ClockTime = v; applyLightingAll() end }, "WLD_Clock"), function() return lightOn end)
+    addWDep(WLeft:CreateSlider({ Name = "Sun Angle (Latitude)", Range = { -90, 90 }, Increment = 1, CurrentValue = tonumber(lv.GeographicLatitude) or 41, Callback = function(v) lv.GeographicLatitude = v; applyLightingAll() end }, "WLD_Lat"), function() return lightOn end)
     addWDep(WLeft:CreateSlider({ Name = "Exposure", Range = { -3, 3 }, Increment = 0.1, CurrentValue = tonumber(lv.ExposureCompensation) or 0, Callback = function(v) lv.ExposureCompensation = v; applyLightingAll() end }, "WLD_Exp"), function() return lightOn end)
     addWDep(WLeft:CreateCheckbox({ Name = "Global Shadows", CurrentValue = (lv.GlobalShadows ~= false), Callback = function(v) lv.GlobalShadows = v; applyLightingAll() end }, "WLD_Shadows"), function() return lightOn end)
     addWDep(WLeft:CreateSlider({ Name = "Shadow Softness", Range = { 0, 1 }, Increment = 0.05, CurrentValue = tonumber(lv.ShadowSoftness) or 0.2, Callback = function(v) lv.ShadowSoftness = v; applyLightingAll() end }, "WLD_ShadowSoft"), function() return lightOn end)
@@ -4374,7 +4561,34 @@ do
     csLbl:AddColorPicker({ Name = "ColorShift_Bottom", CurrentValue = lv.ColorShift_Bottom or Color3.new(0, 0, 0), Callback = function(c) lv.ColorShift_Bottom = c; applyLightingAll() end }, "WLD_CSBot")
     csLbl:AddColorPicker({ Name = "FogColor", CurrentValue = lv.FogColor or Color3.fromRGB(192, 192, 192), Callback = function(c) lv.FogColor = c; applyLightingAll() end }, "WLD_FogCol")
 
-    -- Right Column: Snow + Color Correction
+    -- Left Column 2: Resolution (moved into World)
+    ResBox:CreateCheckbox({ Name = "Stretch Resolution", CurrentValue = false, Callback = function(v) resEnabled = v end }, "RES_Enabled")
+    ResBox:CreateSlider({ Name = "Stretch Scale", Range = { 0.3, 1.5 }, Increment = 0.05, CurrentValue = 0.75, Callback = function(v) resRatio = v end }, "RES_Scale")
+
+    -- Right Column 1: Sky Changer (clean 6-face public presets + Custom + override guard)
+    WSky:CreateCheckbox({ Name = "Sky Changer", CurrentValue = false, Callback = function(v)
+        skyOn = v
+        enforceSkyAndEnv()
+        syncWDeps()
+    end }, "WLD_SkyOn")
+    local skyLbl = addWDep(WSky:CreateLabel({ Name = "Sky Preset" }, "WLD_SkyLbl"), function() return skyOn end)
+    skyLbl:AddDropdown({ Options = SKY_LIST, CurrentOption = { "Default" }, Callback = function(opt)
+        skyChoice = (type(opt) == "table" and opt[1]) or opt or "Default"
+        enforceSkyAndEnv()
+        syncWDeps()
+    end }, "WLD_SkyPreset")
+    addWDep(WSky:CreateInput({ Name = "Custom Sky ID", PlaceholderText = "e.g. 6444884337", Callback = function(v)
+        skyCustomId = tostring(v or "")
+        enforceSkyAndEnv()
+    end }, "WLD_SkyCustomId"), function() return skyOn and skyChoice == "Custom" end)
+    addWDep(WSky:CreateCheckbox({ Name = "Celestial Bodies", CurrentValue = false, Callback = function(v)
+        skyCelestial = v; enforceSkyAndEnv()
+    end }, "WLD_SkyCel"), function() return skyOn end)
+    addWDep(WSky:CreateSlider({ Name = "Star Count", Range = { 0, 5000 }, Increment = 100, CurrentValue = 0, Callback = function(v)
+        skyStars = v; enforceSkyAndEnv()
+    end }, "WLD_SkyStars"), function() return skyOn end)
+
+    -- Right Column 2: Snow + Post Processing (CC, Bloom, SunRays, DoF)
     local snowChk = WRight:CreateCheckbox({ Name = "Snow", CurrentValue = false, Callback = function(v)
         envState.SnowEnabled = v; updateSnow(); syncWDeps()
     end }, "WLD_Snow")
@@ -4384,11 +4598,31 @@ do
 
     WRight:CreateDivider()
     local ccChk = WRight:CreateCheckbox({ Name = "Color Correction", CurrentValue = false, Callback = function(v)
-        envState.CCEnabled = v; updateCC(); syncWDeps()
+        envState.CCEnabled = v; updatePostFX(); syncWDeps()
     end }, "WLD_CC")
-    ccChk:AddColorPicker({ Name = "Tint Color", CurrentValue = envState.CCTint, Callback = function(c) envState.CCTint = c; updateCC() end }, "WLD_CCTint")
-    addWDep(WRight:CreateSlider({ Name = "Saturation", Range = { -1, 1 }, Increment = 0.05, CurrentValue = 0.6, Callback = function(v) envState.CCSaturation = v; updateCC() end }, "WLD_CCSat"), function() return envState.CCEnabled end)
-    addWDep(WRight:CreateSlider({ Name = "Contrast", Range = { -1, 1 }, Increment = 0.05, CurrentValue = 0.2, Callback = function(v) envState.CCContrast = v; updateCC() end }, "WLD_CCCon"), function() return envState.CCEnabled end)
+    ccChk:AddColorPicker({ Name = "Tint Color", CurrentValue = envState.CCTint, Callback = function(c) envState.CCTint = c; updatePostFX() end }, "WLD_CCTint")
+    addWDep(WRight:CreateSlider({ Name = "CC Brightness", Range = { -1, 1 }, Increment = 0.05, CurrentValue = 0, Callback = function(v) envState.CCBrightness = v; updatePostFX() end }, "WLD_CCBrt"), function() return envState.CCEnabled end)
+    addWDep(WRight:CreateSlider({ Name = "Saturation", Range = { -1, 1 }, Increment = 0.05, CurrentValue = 0.6, Callback = function(v) envState.CCSaturation = v; updatePostFX() end }, "WLD_CCSat"), function() return envState.CCEnabled end)
+    addWDep(WRight:CreateSlider({ Name = "Contrast", Range = { -1, 1 }, Increment = 0.05, CurrentValue = 0.2, Callback = function(v) envState.CCContrast = v; updatePostFX() end }, "WLD_CCCon"), function() return envState.CCEnabled end)
+
+    WRight:CreateCheckbox({ Name = "Bloom", CurrentValue = false, Callback = function(v)
+        envState.BloomEnabled = v; updatePostFX(); syncWDeps()
+    end }, "WLD_Bloom")
+    addWDep(WRight:CreateSlider({ Name = "Bloom Intensity", Range = { 0, 3 }, Increment = 0.05, CurrentValue = 0.8, Callback = function(v) envState.BloomIntensity = v; updatePostFX() end }, "WLD_BlmInt"), function() return envState.BloomEnabled end)
+    addWDep(WRight:CreateSlider({ Name = "Bloom Size", Range = { 0, 56 }, Increment = 1, CurrentValue = 24, Callback = function(v) envState.BloomSize = v; updatePostFX() end }, "WLD_BlmSz"), function() return envState.BloomEnabled end)
+    addWDep(WRight:CreateSlider({ Name = "Bloom Threshold", Range = { 0, 4 }, Increment = 0.1, CurrentValue = 1.2, Callback = function(v) envState.BloomThreshold = v; updatePostFX() end }, "WLD_BlmThr"), function() return envState.BloomEnabled end)
+
+    WRight:CreateCheckbox({ Name = "SunRays", CurrentValue = false, Callback = function(v)
+        envState.SunRaysEnabled = v; updatePostFX(); syncWDeps()
+    end }, "WLD_SunRays")
+    addWDep(WRight:CreateSlider({ Name = "SunRays Intensity", Range = { 0, 1 }, Increment = 0.05, CurrentValue = 0.25, Callback = function(v) envState.SunRaysIntensity = v; updatePostFX() end }, "WLD_SRInt"), function() return envState.SunRaysEnabled end)
+    addWDep(WRight:CreateSlider({ Name = "SunRays Spread", Range = { 0, 1 }, Increment = 0.05, CurrentValue = 0.8, Callback = function(v) envState.SunRaysSpread = v; updatePostFX() end }, "WLD_SRSpr"), function() return envState.SunRaysEnabled end)
+
+    WRight:CreateCheckbox({ Name = "Depth of Field", CurrentValue = false, Callback = function(v)
+        envState.DofEnabled = v; updatePostFX(); syncWDeps()
+    end }, "WLD_DoF")
+    addWDep(WRight:CreateSlider({ Name = "Focus Distance", Range = { 0, 200 }, Increment = 2, CurrentValue = 45, Callback = function(v) envState.DofFocus = v; updatePostFX() end }, "WLD_DofFoc"), function() return envState.DofEnabled end)
+    addWDep(WRight:CreateSlider({ Name = "Far Blur Intensity", Range = { 0, 1 }, Increment = 0.05, CurrentValue = 0.35, Callback = function(v) envState.DofFar = v; updatePostFX() end }, "WLD_DofFar"), function() return envState.DofEnabled end)
 
     syncWDeps()
     _postLoadHooks[#_postLoadHooks + 1] = syncWDeps
