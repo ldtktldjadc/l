@@ -941,8 +941,15 @@ Window:CreateHomeTab({
     DiscordInvite = "https://discord.gg/keittyhub",
 })
 
--- ==================== COMBAT ====================
+-- ==================== MAIN SECTIONS (Home | Combat | Visuals | Character | Misc | Settings) ====================
 local CombatSec = Window:CreateTabSection("Combat", true)
+local VisSec = Window:CreateTabSection("Visuals", true)
+local CharSec = Window:CreateTabSection("Character", true)
+local MiscSec = Window:CreateTabSection("Misc", true)
+local SetSec = Window:CreateTabSection("Settings", true)
+
+local MovementTab = CharSec:CreateTab({ Name = "Movement", Columns = 2 }, "MovementTab")
+local MiscTab = MiscSec:CreateTab({ Name = "Misc", Columns = 2 }, "MiscTab")
 
 -- 1. AimLock
 local AimTab = CombatSec:CreateTab({ Name = "AimLock", Columns = 2 }, "AimLockTab")
@@ -1250,8 +1257,13 @@ do
     end)
 end
 
-local GunTab = CombatSec:CreateTab({ Name = "GunMods", Columns = 1 }, "GunModsTab")
-local GunBox = GunTab:CreateGroupbox({ Name = "Gun Mods", Column = 1 }, "GM_Main")
+-- 3. TriggerBot (placeholder)
+local TriggerTab = CombatSec:CreateTab({ Name = "TriggerBot", Columns = 1 }, "TriggerBotTab")
+local TriggerBox = TriggerTab:CreateGroupbox({ Name = "TriggerBot", Column = 1 }, "TB_Main")
+TriggerBox:CreateParagraph({ Name = "TriggerBot", Content = "Coming soon." }, "TB_Placeholder")
+
+-- GunMods (placed in Misc tab Column 1)
+local GunBox = MiscTab:CreateGroupbox({ Name = "Gun Mods", Column = 1 }, "GM_Main")
 GunBox:CreateCheckbox({ Name = "No Spread", CurrentValue = false, Callback = function(v) getgenv().RageSettings.NoSpread = v end }, "GunMods_NoSpread")
 GunBox:CreateCheckbox({ Name = "No Recoil", CurrentValue = false, Callback = function(v) getgenv().RageSettings.NoRecoil = v end }, "GunMods_NoRecoil")
 GunBox:CreateCheckbox({ Name = "Rapid Fire", CurrentValue = false, Callback = function(v) getgenv().RageSettings.RapidFire = v end }, "GunMods_RapidFire")
@@ -1370,8 +1382,7 @@ do
         if noclipEnabled then task.wait(0.5); if noclipEnabled then startNoclip() end end
     end)
 
-    local FlyTab = CombatSec:CreateTab({ Name = "Fly", Columns = 1 }, "FlyTab")
-    local FlyBox = FlyTab:CreateGroupbox({ Name = "Fly", Column = 1 }, "MOV_Fly")
+    local FlyBox = MovementTab:CreateGroupbox({ Name = "Fly", Column = 1 }, "MOV_Fly")
     local flyToggle = FlyBox:CreateToggle({ Name = "Enabled", CurrentValue = false, Style = 2, Callback = function(v)
         if v then startFly() else stopFly() end
     end }, "FLY_Enabled")
@@ -1386,8 +1397,7 @@ do
         end
     end }, "FlySpeedSlider")
 
-    local NoclipTab = CombatSec:CreateTab({ Name = "Noclip", Columns = 1 }, "NoclipTab")
-    local NoclipBox = NoclipTab:CreateGroupbox({ Name = "Noclip", Column = 1 }, "MOV_Noclip")
+    local NoclipBox = MovementTab:CreateGroupbox({ Name = "Noclip", Column = 2 }, "MOV_Noclip")
     local ncToggle = NoclipBox:CreateToggle({ Name = "Enabled", CurrentValue = false, Style = 2, Callback = function(v)
         if v then startNoclip() else stopNoclip() end
     end }, "NC_Enabled")
@@ -3149,7 +3159,6 @@ end)
 
 
 -- ==================== VISUALS ====================
-local VisSec = Window:CreateTabSection("Visuals", true)
 
 -- 1. ESP & External 3D Rotating ESP Preview (Lower-right of Main Window, ESP tab only)
 local _updateEspPreview = function() end
@@ -4136,6 +4145,259 @@ do
     syncChDeps()
     _postLoadHooks[#_postLoadHooks + 1] = syncChDeps
 end
+
+-- 4. World (Lighting Control with override-protection + Snow from NewModpack)
+local _worldCleanup = nil
+do
+    local Lighting = game:GetService("Lighting")
+    local WORLD_PROPS = {
+        "Brightness", "ExposureCompensation", "ClockTime", "GlobalShadows", "ShadowSoftness",
+        "EnvironmentDiffuseScale", "EnvironmentSpecularScale",
+        "FogStart", "FogEnd", "Ambient", "OutdoorAmbient", "ColorShift_Top", "ColorShift_Bottom", "FogColor",
+    }
+    local origLight = {}
+    local lv = {}
+    for _, p in ipairs(WORLD_PROPS) do
+        local ok, val = pcall(function() return Lighting[p] end)
+        if ok then origLight[p] = val; lv[p] = val end
+    end
+
+    local lightOn = false
+    local fullbrightOn = false
+    local applyingLight = false
+    local worldConns = {}
+
+    local function applyLightingAll()
+        if not lightOn and not fullbrightOn then return end
+        applyingLight = true
+        for _, p in ipairs(WORLD_PROPS) do
+            local target = lv[p]
+            if fullbrightOn then
+                if p == "Brightness" then target = math.max(lv.Brightness or 2, 3)
+                elseif p == "ClockTime" then target = 14
+                elseif p == "GlobalShadows" then target = false
+                elseif p == "Ambient" or p == "OutdoorAmbient" then target = Color3.fromRGB(220, 220, 220)
+                elseif p == "FogEnd" then target = 100000
+                end
+            end
+            if target ~= nil then
+                pcall(function()
+                    if Lighting[p] ~= target then Lighting[p] = target end
+                end)
+            end
+        end
+        applyingLight = false
+    end
+
+    local function restoreLightingAll()
+        applyingLight = true
+        for _, p in ipairs(WORLD_PROPS) do
+            if origLight[p] ~= nil then
+                pcall(function() Lighting[p] = origLight[p] end)
+            end
+        end
+        applyingLight = false
+    end
+
+    -- Instant property-change override guard + Heartbeat fallback guard
+    for _, p in ipairs(WORLD_PROPS) do
+        local ok, sig = pcall(function() return Lighting:GetPropertyChangedSignal(p) end)
+        if ok and sig then
+            worldConns[#worldConns + 1] = sig:Connect(function()
+                if applyingLight or (not lightOn and not fullbrightOn) then return end
+                applyLightingAll()
+            end)
+        end
+    end
+    local lastWorldCheck = 0
+    worldConns[#worldConns + 1] = RunService.Heartbeat:Connect(function()
+        if not lightOn and not fullbrightOn then return end
+        local now = os.clock()
+        if now - lastWorldCheck < 0.15 then return end
+        lastWorldCheck = now
+        applyLightingAll()
+    end)
+
+    -- Color Correction & Snow (from NewModpack)
+    local envState = {
+        CCEnabled = false,
+        CCTint = Color3.fromRGB(160, 100, 255),
+        CCSaturation = 0.6,
+        CCContrast = 0.2,
+        SnowEnabled = false,
+        SnowColor = Color3.fromRGB(255, 255, 255),
+        SnowRate = 10000,
+        SnowSpeed = 30,
+    }
+
+    local function updateCC()
+        local cc = Lighting:FindFirstChild("KETYCorrection")
+        if not cc and envState.CCEnabled then
+            cc = Instance.new("ColorCorrectionEffect")
+            cc.Name = "KETYCorrection"
+            cc.Parent = Lighting
+        end
+        if cc then
+            cc.Enabled = envState.CCEnabled
+            cc.TintColor = envState.CCTint
+            cc.Saturation = envState.CCSaturation
+            cc.Contrast = envState.CCContrast
+        end
+    end
+
+    local snowPart, snowEmitter, snowConn
+    local function updateSnow()
+        if not snowPart and envState.SnowEnabled then
+            local old = workspace:FindFirstChild("KETYSnowPart")
+            if old then pcall(function() old:Destroy() end) end
+            snowPart = Instance.new("Part")
+            snowPart.Name = "KETYSnowPart"
+            snowPart.Transparency = 1
+            snowPart.Anchored = true
+            snowPart.CanCollide = false
+            snowPart.Size = Vector3.new(60, 1, 60)
+
+            snowEmitter = Instance.new("ParticleEmitter", snowPart)
+            snowEmitter.Acceleration = Vector3.new(0, 0, 0)
+            snowEmitter.Brightness = 50
+            snowEmitter.Drag = 0
+            snowEmitter.EmissionDirection = Enum.NormalId.Bottom
+            snowEmitter.Lifetime = NumberRange.new(5, 10)
+            snowEmitter.LightEmission = 1
+            snowEmitter.LightInfluence = 0
+            snowEmitter.RotSpeed = NumberRange.new(0, 0)
+            snowEmitter.Rotation = NumberRange.new(0, 0)
+            snowEmitter.Size = NumberSequence.new({
+                NumberSequenceKeypoint.new(0, 0.33),
+                NumberSequenceKeypoint.new(0.55, 0.40),
+                NumberSequenceKeypoint.new(1, 0.33),
+            })
+            snowEmitter.SpreadAngle = Vector2.new(50, 50)
+            snowEmitter.Squash = NumberSequence.new(0)
+            snowEmitter.Texture = "rbxassetid://99851851"
+            snowEmitter.TimeScale = 1
+            snowEmitter.Transparency = NumberSequence.new({
+                NumberSequenceKeypoint.new(0, 0),
+                NumberSequenceKeypoint.new(0.98, 0.04),
+                NumberSequenceKeypoint.new(1, 1),
+            })
+            snowEmitter.ZOffset = 1
+            snowPart.Parent = workspace
+
+            snowConn = RunService.RenderStepped:Connect(function()
+                local cam = workspace.CurrentCamera
+                if cam and snowPart and snowPart.Parent then
+                    snowPart.CFrame = CFrame.new(cam.CFrame.Position + Vector3.new(0, 50, 0))
+                end
+            end)
+            worldConns[#worldConns + 1] = snowConn
+        end
+        if snowEmitter then
+            if envState.SnowEnabled then
+                snowEmitter.Enabled = true
+                snowEmitter.Color = ColorSequence.new(envState.SnowColor)
+                snowEmitter.Rate = envState.SnowRate
+                snowEmitter.Speed = NumberRange.new(envState.SnowSpeed, envState.SnowSpeed)
+            else
+                snowEmitter.Enabled = false
+            end
+        end
+    end
+
+    _worldCleanup = function()
+        lightOn = false
+        fullbrightOn = false
+        envState.CCEnabled = false
+        envState.SnowEnabled = false
+        for _, c in ipairs(worldConns) do pcall(function() c:Disconnect() end) end
+        restoreLightingAll()
+        local cc = Lighting:FindFirstChild("KETYCorrection")
+        if cc then pcall(function() cc:Destroy() end) end
+        if snowPart and snowPart.Parent then pcall(function() snowPart:Destroy() end) end
+    end
+
+    local WorldTab = VisSec:CreateTab({ Name = "World", Columns = 2 }, "WorldTab")
+    local WLeft = WorldTab:CreateGroupbox({ Name = "Lighting Control", Column = 1 }, "VIS_WorldLight")
+    local WRight = WorldTab:CreateGroupbox({ Name = "Environment & Snow", Column = 2 }, "VIS_WorldEnv")
+
+    local wDeps = {}
+    local function addWDep(obj, condFn)
+        if obj and obj.Instance then wDeps[#wDeps + 1] = { inst = obj.Instance, cond = condFn } end
+        return obj
+    end
+    local function syncWDeps()
+        local touched = {}
+        for _, d in ipairs(wDeps) do
+            if d.inst and d.inst.Parent then
+                d.inst.Visible = not not d.cond()
+                touched[d.inst.Parent] = true
+            end
+        end
+        task.defer(function()
+            for body in pairs(touched) do
+                local gb = body and body.Parent
+                local bl = body and body:FindFirstChildOfClass("UIListLayout")
+                if body and gb and bl then
+                    local h = math.floor(bl.AbsoluteContentSize.Y)
+                    body.Size = UDim2.new(1, -20, 0, h)
+                    gb.Size = UDim2.new(1, -2, 0, h + 42)
+                end
+            end
+        end)
+    end
+
+    WLeft:CreateCheckbox({ Name = "Custom Lighting", CurrentValue = false, Callback = function(v)
+        lightOn = v
+        if v or fullbrightOn then applyLightingAll() else restoreLightingAll() end
+        syncWDeps()
+    end }, "WLD_LightOn")
+    WLeft:CreateCheckbox({ Name = "Fullbright", CurrentValue = false, Callback = function(v)
+        fullbrightOn = v
+        if v or lightOn then applyLightingAll() else restoreLightingAll() end
+    end }, "WLD_Fullbright")
+
+    addWDep(WLeft:CreateSlider({ Name = "Brightness", Range = { 0, 10 }, Increment = 0.1, CurrentValue = tonumber(lv.Brightness) or 2, Callback = function(v) lv.Brightness = v; applyLightingAll() end }, "WLD_Bright"), function() return lightOn end)
+    addWDep(WLeft:CreateSlider({ Name = "ClockTime", Range = { 0, 24 }, Increment = 0.2, CurrentValue = tonumber(lv.ClockTime) or 14, Callback = function(v) lv.ClockTime = v; applyLightingAll() end }, "WLD_Clock"), function() return lightOn end)
+    addWDep(WLeft:CreateSlider({ Name = "Exposure", Range = { -3, 3 }, Increment = 0.1, CurrentValue = tonumber(lv.ExposureCompensation) or 0, Callback = function(v) lv.ExposureCompensation = v; applyLightingAll() end }, "WLD_Exp"), function() return lightOn end)
+    addWDep(WLeft:CreateCheckbox({ Name = "Global Shadows", CurrentValue = (lv.GlobalShadows ~= false), Callback = function(v) lv.GlobalShadows = v; applyLightingAll() end }, "WLD_Shadows"), function() return lightOn end)
+    addWDep(WLeft:CreateSlider({ Name = "Shadow Softness", Range = { 0, 1 }, Increment = 0.05, CurrentValue = tonumber(lv.ShadowSoftness) or 0.2, Callback = function(v) lv.ShadowSoftness = v; applyLightingAll() end }, "WLD_ShadowSoft"), function() return lightOn end)
+    addWDep(WLeft:CreateSlider({ Name = "Diffuse Scale", Range = { 0, 2 }, Increment = 0.05, CurrentValue = tonumber(lv.EnvironmentDiffuseScale) or 1, Callback = function(v) lv.EnvironmentDiffuseScale = v; applyLightingAll() end }, "WLD_Diff"), function() return lightOn end)
+    addWDep(WLeft:CreateSlider({ Name = "Specular Scale", Range = { 0, 2 }, Increment = 0.05, CurrentValue = tonumber(lv.EnvironmentSpecularScale) or 1, Callback = function(v) lv.EnvironmentSpecularScale = v; applyLightingAll() end }, "WLD_Spec"), function() return lightOn end)
+    addWDep(WLeft:CreateSlider({ Name = "Fog Start", Range = { 0, 5000 }, Increment = 10, CurrentValue = tonumber(lv.FogStart) or 0, Callback = function(v) lv.FogStart = v; applyLightingAll() end }, "WLD_FogStart"), function() return lightOn end)
+    addWDep(WLeft:CreateSlider({ Name = "Fog End", Range = { 50, 100000 }, Increment = 100, CurrentValue = tonumber(lv.FogEnd) or 100000, Callback = function(v) lv.FogEnd = v; applyLightingAll() end }, "WLD_FogEnd"), function() return lightOn end)
+
+    local ambLbl = addWDep(WLeft:CreateLabel({ Name = "Ambient / Outdoor" }, "WLD_AmbLbl"), function() return lightOn end)
+    ambLbl:AddColorPicker({ Name = "Ambient", CurrentValue = lv.Ambient or Color3.fromRGB(128, 128, 128), Callback = function(c) lv.Ambient = c; applyLightingAll() end }, "WLD_Ambient")
+    ambLbl:AddColorPicker({ Name = "OutdoorAmbient", CurrentValue = lv.OutdoorAmbient or Color3.fromRGB(128, 128, 128), Callback = function(c) lv.OutdoorAmbient = c; applyLightingAll() end }, "WLD_OutAmbient")
+    local csLbl = addWDep(WLeft:CreateLabel({ Name = "ColorShift / Fog" }, "WLD_CsLbl"), function() return lightOn end)
+    csLbl:AddColorPicker({ Name = "ColorShift_Top", CurrentValue = lv.ColorShift_Top or Color3.new(0, 0, 0), Callback = function(c) lv.ColorShift_Top = c; applyLightingAll() end }, "WLD_CSTop")
+    csLbl:AddColorPicker({ Name = "ColorShift_Bottom", CurrentValue = lv.ColorShift_Bottom or Color3.new(0, 0, 0), Callback = function(c) lv.ColorShift_Bottom = c; applyLightingAll() end }, "WLD_CSBot")
+    csLbl:AddColorPicker({ Name = "FogColor", CurrentValue = lv.FogColor or Color3.fromRGB(192, 192, 192), Callback = function(c) lv.FogColor = c; applyLightingAll() end }, "WLD_FogCol")
+
+    -- Right Column: Snow + Color Correction
+    local snowChk = WRight:CreateCheckbox({ Name = "Snow", CurrentValue = false, Callback = function(v)
+        envState.SnowEnabled = v; updateSnow(); syncWDeps()
+    end }, "WLD_Snow")
+    snowChk:AddColorPicker({ Name = "Snow Color", CurrentValue = envState.SnowColor, Callback = function(c) envState.SnowColor = c; updateSnow() end }, "WLD_SnowCol")
+    addWDep(WRight:CreateSlider({ Name = "Snow Density", Range = { 100, 50000 }, Increment = 100, CurrentValue = 10000, Callback = function(v) envState.SnowRate = v; updateSnow() end }, "WLD_SnowRate"), function() return envState.SnowEnabled end)
+    addWDep(WRight:CreateSlider({ Name = "Snow Speed", Range = { 1, 100 }, Increment = 1, CurrentValue = 30, Callback = function(v) envState.SnowSpeed = v; updateSnow() end }, "WLD_SnowSpd"), function() return envState.SnowEnabled end)
+
+    WRight:CreateDivider()
+    local ccChk = WRight:CreateCheckbox({ Name = "Color Correction", CurrentValue = false, Callback = function(v)
+        envState.CCEnabled = v; updateCC(); syncWDeps()
+    end }, "WLD_CC")
+    ccChk:AddColorPicker({ Name = "Tint Color", CurrentValue = envState.CCTint, Callback = function(c) envState.CCTint = c; updateCC() end }, "WLD_CCTint")
+    addWDep(WRight:CreateSlider({ Name = "Saturation", Range = { -1, 1 }, Increment = 0.05, CurrentValue = 0.6, Callback = function(v) envState.CCSaturation = v; updateCC() end }, "WLD_CCSat"), function() return envState.CCEnabled end)
+    addWDep(WRight:CreateSlider({ Name = "Contrast", Range = { -1, 1 }, Increment = 0.05, CurrentValue = 0.2, Callback = function(v) envState.CCContrast = v; updateCC() end }, "WLD_CCCon"), function() return envState.CCEnabled end)
+
+    syncWDeps()
+    _postLoadHooks[#_postLoadHooks + 1] = syncWDeps
+end
+
+-- 5. ViewModel (placeholder + Unlock All)
+local ViewModelTab = VisSec:CreateTab({ Name = "ViewModel", Columns = 2 }, "ViewModelTab")
+local VmBox = ViewModelTab:CreateGroupbox({ Name = "ViewModel", Column = 1 }, "VIS_VM")
+VmBox:CreateParagraph({ Name = "ViewModel", Content = "Coming soon." }, "VM_Placeholder")
 
 -- ==================== MISC ====================
 local _setUnlockAllEnabled, _uaRefreshFn
@@ -5408,10 +5670,7 @@ local _uaCleanup = nil
 end)()
 
 
-local MiscSec = Window:CreateTabSection("Misc", true)
-local MiscTab = MiscSec:CreateTab({ Name = "Misc", Columns = 2 }, "MiscTab")
-
-local UnlockBox = MiscTab:CreateGroupbox({ Name = "Unlock All", Column = 1 }, "MISC_UnlockAll")
+local UnlockBox = ViewModelTab:CreateGroupbox({ Name = "Unlock All", Column = 2 }, "MISC_UnlockAll")
 UnlockBox:CreateCheckbox({ Name = "Unlock All", CurrentValue = false, Callback = function(v)
     if _setUnlockAllEnabled then _setUnlockAllEnabled(v) end
 end }, "UA_Enabled")
@@ -5662,7 +5921,6 @@ do
 end
 
 -- ==================== SETTINGS ====================
-local SetSec = Window:CreateTabSection("Settings", true)
 local SetTab = SetSec:CreateTab({ Name = "Settings", Columns = 2 }, "SettingTab")
 
 local MenuBox = SetTab:CreateGroupbox({ Name = "Menu", Column = 1 }, "SET_Menu")
@@ -5892,6 +6150,7 @@ getgenv()._KeittyHubSL_Cleanup = function()
     if _movCleanup then pcall(_movCleanup) end
     if _rbCleanup then pcall(_rbCleanup) end
     if _chCleanup then pcall(_chCleanup) end
+    if _worldCleanup then pcall(_worldCleanup) end
     if _uaCleanup then pcall(_uaCleanup) end
     if espSettings then espSettings.MasterEnabled = false end
     if teamEspSettings then teamEspSettings.Enabled = false end
