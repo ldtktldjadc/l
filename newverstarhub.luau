@@ -3160,16 +3160,47 @@ do
     local guiHost = Starlight and Starlight.Instance
     local mainHost = (Window and Window.Instance) or (Starlight and Starlight.Window and Starlight.Window.Instance)
     if guiHost or mainHost then
+        local pvWrap = Instance.new("Frame")
+        pvWrap.Name = "ESP_PreviewWrap"
+        pvWrap.BackgroundTransparency = 1
+        pvWrap.BorderSizePixel = 0
+        pvWrap.Size = UDim2.fromOffset(210, 320)
+        pvWrap.Visible = false
+        pvWrap.ZIndex = 64
+        pvWrap.Parent = guiHost or mainHost
+        _espPreviewFrame = pvWrap
+
+        -- 3-layer HISHADOW for ESP Preview
+        local pvShadowCol = Color3.fromRGB(19, 21, 24)
+        for _, scfg in ipairs({
+            { n = "antumbraShadow", img = "rbxassetid://5587865193", tr = 0.94, sc = Rect.new(80, 78, 189, 318), pos = UDim2.new(0.50046, 0, 0.5, 0), sz = UDim2.new(1.0539, 0, 1.34, 0) },
+            { n = "penumbraShadow", img = "rbxassetid://8992230677", tr = 0.55, sc = Rect.new(99, 99, 99, 99), pos = UDim2.new(0.50154, 0, 0.4875, 0), sz = UDim2.new(1.175, 0, 1.27, 0) },
+            { n = "umbraShadow", img = "rbxassetid://76200300325831", tr = 0, sc = Rect.new(46, 43, 351, 355), pos = UDim2.new(0.49946, 0, 0.5, 0), sz = UDim2.new(1.0269, 48, 1.0429, 48) },
+        }) do
+            local sh = Instance.new("ImageLabel")
+            sh.Name = scfg.n
+            sh.BackgroundTransparency = 1
+            sh.BorderSizePixel = 0
+            sh.AnchorPoint = Vector2.new(0.5, 0.5)
+            sh.Position = scfg.pos
+            sh.Size = scfg.sz
+            sh.Image = scfg.img
+            sh.ImageColor3 = pvShadowCol
+            sh.ImageTransparency = scfg.tr
+            sh.ScaleType = Enum.ScaleType.Slice
+            sh.SliceCenter = scfg.sc
+            sh.ZIndex = 64
+            sh.Parent = pvWrap
+        end
+
         local pv = Instance.new("Frame")
         pv.Name = "ESP_PreviewPanel"
         pv.BackgroundColor3 = Color3.fromRGB(11, 12, 16)
         pv.BorderSizePixel = 0
-        pv.Size = UDim2.fromOffset(210, 320)
+        pv.Size = UDim2.fromScale(1, 1)
         pv.ClipsDescendants = true
-        pv.Visible = false
         pv.ZIndex = 65
-        pv.Parent = guiHost or mainHost
-        _espPreviewFrame = pv
+        pv.Parent = pvWrap
 
         local pvTopLine = Instance.new("Frame")
         pvTopLine.Size = UDim2.new(1, 0, 0, 2)
@@ -3186,7 +3217,7 @@ do
         pvTopGrad.Parent = pvTopLine
 
         local function syncPreviewPos()
-            if not (pv and pv.Parent and mainHost and mainHost.Parent) then return end
+            if not (pvWrap and pvWrap.Parent and mainHost and mainHost.Parent) then return end
             if guiHost then
                 local cam = workspace.CurrentCamera
                 local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
@@ -3195,9 +3226,9 @@ do
                     targetX = math.max(6, mainHost.AbsolutePosition.X - 220)
                 end
                 local targetY = math.clamp(mainHost.AbsolutePosition.Y + math.max(0, mainHost.AbsoluteSize.Y - 340), 6, math.max(6, vp.Y - 326))
-                pv.Position = UDim2.fromOffset(targetX, targetY)
+                pvWrap.Position = UDim2.fromOffset(targetX, targetY)
             else
-                pv.Position = UDim2.new(1, 10, 1, -340)
+                pvWrap.Position = UDim2.new(1, 10, 1, -340)
             end
         end
         if mainHost then
@@ -3205,7 +3236,7 @@ do
             _espPreviewConns[#_espPreviewConns + 1] = mainHost:GetPropertyChangedSignal("AbsoluteSize"):Connect(syncPreviewPos)
             _espPreviewConns[#_espPreviewConns + 1] = mainHost:GetPropertyChangedSignal("Visible"):Connect(function()
                 if not mainHost.Visible then
-                    pv.Visible = false
+                    pvWrap.Visible = false
                 else
                     _updateEspPreview()
                 end
@@ -3325,7 +3356,7 @@ do
         end)
 
         _espPreviewConns[#_espPreviewConns + 1] = RunService.RenderStepped:Connect(function(dt)
-            if not (pv and pv.Visible and pvModel and pvModel.Parent) then return end
+            if not (pvWrap and pvWrap.Visible and pvModel and pvModel.Parent) then return end
             pvAngle = (pvAngle + dt * 1.15) % (math.pi * 2)
             local camPos = pvCenter + Vector3.new(math.sin(pvAngle) * pvCamDist, 0.15, math.cos(pvAngle) * pvCamDist)
             vpCam.CFrame = CFrame.lookAt(camPos, pvCenter)
@@ -3457,7 +3488,7 @@ do
         local pvDist = mkPvLbl(250, "24m", 10)
 
         _updateEspPreview = function()
-            if not pv or not pv.Parent then return end
+            if not pvWrap or not pvWrap.Parent then return end
             local anyEsp = espSettings.Box or espSettings.BoxFill or espSettings.BoxFillImage
                 or espSettings.Distance or espSettings.Weapon or espSettings.Ammo
                 or espSettings.Rank or espSettings.Katana or espSettings.Bone
@@ -3465,8 +3496,8 @@ do
                 or teamEspSettings.Enabled
             local mainVis = (not mainHost) or mainHost.Visible
             local onEspTab = (_espTabPage ~= nil) and _espTabPage.Visible
-            pv.Visible = (not not anyEsp) and mainVis and onEspTab
-            if not pv.Visible then return end
+            pvWrap.Visible = (not not anyEsp) and mainVis and onEspTab
+            if not pvWrap.Visible then return end
             syncPreviewPos()
 
             local boxCol = espSettings.Box and espSettings.BoxColor or teamEspSettings.BoxColor
