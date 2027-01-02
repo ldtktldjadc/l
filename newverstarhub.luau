@@ -1418,6 +1418,7 @@ do
         Enabled = false,
         AutoAttack = true,
         WeaponSlot = "Primary",
+        AutoSwitchSecondary = false,
         TargetPart = "HitboxHead",
         TargetSort = "Distance (Closest)",
         TeamCheck = true,
@@ -1437,10 +1438,9 @@ do
         KR_Offset = -0.002,
         KR_VoidTime = 0.3,
         KR_GroundTime = 0.3,
-        DevMode = false,
     }
     getgenv().Config.Enabled = false
-    getgenv().Config.AntiHit = false
+    getgenv().Config.AntiHit = true
     getgenv().RageBotConfig = getgenv().Config
 
     local currentTargetPart = nil
@@ -1510,10 +1510,6 @@ do
         syncRbDeps()
     end }, "RB_Method")
 
-    addRbDep(RbLeft:CreateCheckbox({ Name = "DevMode", CurrentValue = false, Callback = function(v)
-        getgenv().Config.DevMode = v; getgenv().RageBotConfig.DevMode = v
-    end }, "RB_DevMode"), function() return getgenv().Config.Enabled end)
-
     local rbAutoAtk = addRbDep(RbLeft:CreateToggle({ Name = "Auto Attack", CurrentValue = true, Style = 2, Callback = function(v)
         getgenv().Config.AutoAttack = v; getgenv().RageBotConfig.AutoAttack = v
     end }, "RB_AutoAtk"), function() return getgenv().Config.Enabled end)
@@ -1524,31 +1520,31 @@ do
     end }, "RB_FFA"), function() return getgenv().Config.Enabled end)
 
     local rbSlotLbl = addRbDep(RbLeft:CreateLabel({ Name = "Weapon Slot" }, "RB_SlotLbl"), function() return getgenv().Config.Enabled end)
-    rbSlotLbl:AddDropdown({ Options = { "Primary", "Secondary", "Melee", "Knife" }, CurrentOption = { "Primary" }, Callback = function(opt)
+    rbSlotLbl:AddDropdown({ Options = { "Primary", "Secondary", "Melee", "Knife", "EquippedSlot" }, CurrentOption = { "Primary" }, Callback = function(opt)
         local v = (type(opt) == "table" and opt[1]) or opt or "Primary"
         getgenv().Config.WeaponSlot = v; getgenv().RageBotConfig.WeaponSlot = v
-        pcall(function()
-            local fc = FighterController or require(lp.PlayerScripts:WaitForChild("Controllers"):WaitForChild("FighterController"))
-            local lf = fc and fc.LocalFighter
-            if lf then
-                local slots = { Primary = 1, Secondary = 2, Melee = 3, Knife = 3 }
-                lf:EquipItem(slots[v] or 3)
-            end
-        end)
+        if v ~= "EquippedSlot" then
+            pcall(function()
+                local fc = FighterController or require(lp.PlayerScripts:WaitForChild("Controllers"):WaitForChild("FighterController"))
+                local lf = fc and fc.LocalFighter
+                if lf then
+                    local slots = { Primary = 1, Secondary = 2, Melee = 3, Knife = 3 }
+                    lf:EquipItem(slots[v] or 3)
+                end
+            end)
+        end
         syncRbDeps()
     end }, "RB_Slot")
 
-    local rbPartLbl = addRbDep(RbLeft:CreateLabel({ Name = "Target Part" }, "RB_PartLbl"), function() return getgenv().Config.Enabled end)
-    rbPartLbl:AddDropdown({ Options = { "HitboxHead", "HitboxBody", "Head", "HumanoidRootPart", "Closest", "Random" }, CurrentOption = { "HitboxHead" }, Callback = function(opt)
-        local v = (type(opt) == "table" and opt[1]) or opt or "HitboxHead"
-        getgenv().Config.TargetPart = v; getgenv().RageBotConfig.TargetPart = v
-    end }, "RB_TargetPart")
+    addRbDep(RbLeft:CreateToggle({ Name = "Empty -> Secondary", CurrentValue = false, Style = 2, Callback = function(v)
+        getgenv().Config.AutoSwitchSecondary = v
+        getgenv().RageBotConfig.AutoSwitchSecondary = v
+    end }, "RB_AutoSec"), function() return getgenv().Config.Enabled and getgenv().Config.WeaponSlot == "Primary" end)
 
-    local rbSortLbl = addRbDep(RbLeft:CreateLabel({ Name = "Target Sort" }, "RB_SortLbl"), function() return getgenv().Config.Enabled end)
-    rbSortLbl:AddDropdown({ Options = { "Distance (Closest)", "Distance (Farthest)", "Health (Lowest)", "Health (Highest)", "Mouse (Closest)", "Mouse (Farthest)" }, CurrentOption = { "Distance (Closest)" }, Callback = function(opt)
-        local v = (type(opt) == "table" and opt[1]) or opt or "Distance (Closest)"
-        getgenv().Config.TargetSort = v; getgenv().RageBotConfig.TargetSort = v
-    end }, "RB_TargetSort")
+    getgenv().Config.TargetPart = "HitboxHead"
+    getgenv().Config.TargetSort = "Distance (Closest)"
+    getgenv().RageBotConfig.TargetPart = "HitboxHead"
+    getgenv().RageBotConfig.TargetSort = "Distance (Closest)"
 
     -- Right Column: Method-specific sliders + AntiHit
     addRbDep(RbRight:CreateSlider({ Name = "KR Offset", Range = { -5, 5 }, Increment = 0.002, CurrentValue = -0.002, Callback = function(v) getgenv().Config.KR_Offset = v end }, "RB_KR_Off"), function() return getgenv().Config.Enabled and getgenv().Config.Method == "KillRagers" end)
@@ -1564,13 +1560,8 @@ do
         addRbDep(RbRight:CreateSlider({ Name = slot .. " TP Z", Range = { -10, 10 }, Increment = 0.5, CurrentValue = 0, Callback = function(v) getgenv().Config.TPOffsets[slot].Z = v end }, "RB_" .. slot .. "_Z"), function() return isNormalSlot(slot) end)
     end
 
-    local rbAntiHit = addRbDep(RbRight:CreateToggle({ Name = "AntiHit", CurrentValue = false, Style = 2, Callback = function(v)
-        getgenv().Config.AntiHit = v; getgenv().RageBotConfig.AntiHit = v
-        syncRbDeps()
-    end }, "RB_AntiHit"), function() return getgenv().Config.Enabled end)
-    addRbDep(RbRight:CreateKeybind({ Name = "AntiHit", CurrentKeybind = "None", Mode = "Toggle", LinkedToggle = rbAntiHit, Callback = function() end }, "RB_AntiHitKey"), function() return getgenv().Config.Enabled end)
-    addRbDep(RbRight:CreateSlider({ Name = "Hide Duration (sec)", Range = { 0.25, 2.0 }, Increment = 0.05, CurrentValue = 0.5, Callback = function(v) getgenv().Config.AntiHitDuration = v; getgenv().RageBotConfig.AntiHitDuration = v end }, "RB_AH_Hide"), function() return getgenv().Config.Enabled and getgenv().Config.AntiHit end)
-    addRbDep(RbRight:CreateSlider({ Name = "Stay Duration (sec)", Range = { 0.01, 1.0 }, Increment = 0.02, CurrentValue = 0.15, Callback = function(v) getgenv().Config.AntiHitStayDuration = v; getgenv().RageBotConfig.AntiHitStayDuration = v end }, "RB_AH_Stay"), function() return getgenv().Config.Enabled and getgenv().Config.AntiHit end)
+    RbRight:CreateSlider({ Name = "HideTime", Range = { 0.25, 2.0 }, Increment = 0.05, CurrentValue = 0.5, Callback = function(v) getgenv().Config.AntiHitDuration = v; getgenv().RageBotConfig.AntiHitDuration = v end }, "RB_AH_Hide")
+    RbRight:CreateSlider({ Name = "AttackTime", Range = { 0.01, 1.0 }, Increment = 0.02, CurrentValue = 0.15, Callback = function(v) getgenv().Config.AntiHitStayDuration = v; getgenv().RageBotConfig.AntiHitStayDuration = v end }, "RB_AH_Stay")
 
     syncRbDeps()
     _postLoadHooks[#_postLoadHooks + 1] = syncRbDeps
@@ -1634,7 +1625,80 @@ do
             Knife = 3
         }
 
+        local _effectiveSlot = "Primary"
+        local _usingAutoSec = false
+
+        local function detectEquippedSlotName(lf)
+            if not lf then return "Primary" end
+            local eq = lf.EquippedItem
+            if not eq then return "Primary" end
+            local slotNum = nil
+            pcall(function()
+                if type(lf.Items) == "table" then
+                    for idx, it in pairs(lf.Items) do
+                        if it == eq then slotNum = tonumber(idx); break end
+                    end
+                end
+                if not slotNum and type(eq.Get) == "function" then
+                    slotNum = tonumber(eq:Get("Slot"))
+                end
+            end)
+            local itemName = ""
+            pcall(function() itemName = tostring(rawget(eq, "Name") or eq.Name or "") end)
+            if slotNum == 1 then return "Primary"
+            elseif slotNum == 2 then return "Secondary"
+            elseif slotNum == 3 then
+                if string.find(string.lower(itemName), "knife") then return "Knife" end
+                return "Melee"
+            end
+            if string.find(string.lower(itemName), "knife") then return "Knife" end
+            return "Primary"
+        end
+
+        local function isPrimaryEmpty(lf)
+            if not (lf and type(lf.Items) == "table") then return false end
+            local pri = lf.Items[1]
+            if not pri then return false end
+            local empty = false
+            pcall(function()
+                local ammo = pri:Get("Ammo")
+                if type(ammo) == "number" and ammo <= 0 then
+                    empty = true
+                end
+            end)
+            return empty
+        end
+
+        local function resolveActiveSlot(lf)
+            local mode = getgenv().Config.WeaponSlot or "Primary"
+            if mode == "EquippedSlot" then
+                _usingAutoSec = false
+                _effectiveSlot = detectEquippedSlotName(lf)
+                return _effectiveSlot
+            end
+            if mode == "Primary" and getgenv().Config.AutoSwitchSecondary and lf then
+                if isPrimaryEmpty(lf) then
+                    _usingAutoSec = true
+                    _effectiveSlot = "Secondary"
+                    if lf.EquippedItem ~= (lf.Items and lf.Items[2]) then
+                        pcall(function() lf:EquipItem(2) end)
+                    end
+                    return "Secondary"
+                elseif _usingAutoSec then
+                    _usingAutoSec = false
+                    _effectiveSlot = "Primary"
+                    pcall(function() lf:EquipItem(1) end)
+                    return "Primary"
+                end
+            else
+                _usingAutoSec = false
+            end
+            _effectiveSlot = mode
+            return mode
+        end
+
         local function getSlotNumber()
+            if _usingAutoSec then return 2 end
             return slots[getgenv().Config.WeaponSlot] or 3
         end
 
@@ -1652,7 +1716,7 @@ do
             getgenv()._ragebotUtilHooked = true
             local oldEncode = util.EncodeCameraRotation
             util.EncodeCameraRotation = function(self, rot)
-                if getgenv().Config and getgenv().Config.Enabled and getgenv().Config.WeaponSlot == "Knife" and currentTargetYaw and typeof(rot) == "Vector2" then
+                if getgenv().Config and getgenv().Config.Enabled and _effectiveSlot == "Knife" and currentTargetYaw and typeof(rot) == "Vector2" then
                     rot = Vector2.new(currentTargetPitch or 0, currentTargetYaw)
                 end
                 return oldEncode(self, rot)
@@ -1664,7 +1728,7 @@ do
             getgenv().KETY_HookNamecall({"FireServer"}, function(oldNamecall)
                 return function(self, ...)
                     local cfg = getgenv().Config
-                    local knifeMode = cfg and cfg.Enabled and cfg.WeaponSlot == "Knife" and currentTargetYaw
+                    local knifeMode = cfg and cfg.Enabled and _effectiveSlot == "Knife" and currentTargetYaw
                     if not kiciaActive and not knifeMode then
                         return oldNamecall(self, ...)
                     end
@@ -1697,7 +1761,7 @@ do
 
         local function BuildShotPayload(origin, target, part)
             local aim_cf = util:EncodeCFrame(CFrame.new(origin, target))
-            if getgenv().Config and getgenv().Config.WeaponSlot == "Knife" and currentTargetYaw and aim_cf then aim_cf[utf8.char(4)] = currentTargetYaw; aim_cf[utf8.char(5)] = currentTargetRoll or 0 end
+            if getgenv().Config and _effectiveSlot == "Knife" and currentTargetYaw and aim_cf then aim_cf[utf8.char(4)] = currentTargetYaw; aim_cf[utf8.char(5)] = currentTargetRoll or 0 end
             return {
                 [utf8.char(0)] = aim_cf,
                 [utf8.char(1)] = aim_cf,
@@ -1710,7 +1774,7 @@ do
             getgenv().KnifeHooked_RageBot = true
             local old_knife = KnifeModule.StartAiming
             KnifeModule.StartAiming = function(self, ...)
-                if getgenv().Config.WeaponSlot == "Knife" and currentTargetPart and currentDesyncCF then
+                if _effectiveSlot == "Knife" and currentTargetPart and currentDesyncCF then
                     local results = {old_knife(self, ...)}
                     if results[1] == true and results[2] == "StartAiming" then
                         results[3] = BuildShotPayload(currentDesyncCF.Position, currentTargetPart.Position, currentTargetPart)
@@ -1724,10 +1788,13 @@ do
 
         task.spawn(function()
             while getgenv()._KETY_GenN == _KETY_Gen do
-                task.wait(1)
+                task.wait(0.35)
                 if not getgenv().Config.Enabled then continue end
+                local mode = getgenv().Config.WeaponSlot
+                if mode == "EquippedSlot" then continue end
                 local localFighter = FighterController and FighterController.LocalFighter
                 if localFighter then
+                    resolveActiveSlot(localFighter)
                     pcall(function()
                         localFighter:EquipItem(getSlotNumber())
                     end)
@@ -2034,13 +2101,15 @@ do
 
             local item = nil
             local isReloading = false
+            local activeSlot = getgenv().Config.WeaponSlot or "Primary"
             if FighterController and FighterController.LocalFighter then
+                activeSlot = resolveActiveSlot(FighterController.LocalFighter)
                 item = FighterController.LocalFighter.EquippedItem
                 if item then
                     pcall(function()
                         local ammo = item:Get("Ammo")
                         local reloadCD = item._reload_cooldown or 0
-                        local isMeleeOrKnife = (getgenv().Config.WeaponSlot == "Melee" or getgenv().Config.WeaponSlot == "Knife")
+                        local isMeleeOrKnife = (activeSlot == "Melee" or activeSlot == "Knife")
                         if not isMeleeOrKnife then
                             isReloading = (tick() < reloadCD)
                                 or (type(ammo) == "number" and ammo <= 0)
@@ -2103,7 +2172,7 @@ do
                 currentTargetPitch, currentTargetYaw, currentTargetRoll = p, y, r
 
 
-                local curSlot = getgenv().Config.WeaponSlot or "Primary"
+                local curSlot = activeSlot or "Primary"
                 if isKicia then
                     -- Kicia: 接着パーツへ NoDelaySnap 方式でスナップ（オフセット無し）
                     local kiciaPart = resolveKiciaAttachPart(targetPlayer.Character)
@@ -2155,8 +2224,6 @@ do
                     desyncCF = krStep(myRoot) or myRoot.CFrame
                 elseif tc == false then
                     desyncCF = myRoot.CFrame + Vector3.new(0, 900000000, 0)
-                elseif getgenv().Config.DevMode then
-                    desyncCF = targetRoot and (targetRoot.CFrame + Vector3.new(0, 5, 0)) or myRoot.CFrame
                 else
                     local randomDir = Vector3.new(
                         math.random(-100, 100),
@@ -2229,7 +2296,7 @@ do
             if (not canTarget) or isAntiHitDelay then
                 lastTarget = nil
                 tpStartTime = 0
-                if MechanicsController and getgenv().Config.WeaponSlot == "Knife" then
+                if MechanicsController and activeSlot == "Knife" then
                     pcall(function()
                         MechanicsController:EquippedItemInput("FinishAiming")
                     end)
@@ -2245,8 +2312,8 @@ do
                 tpStartTime = tick()
             end
 
-            local isKnife = (getgenv().Config.WeaponSlot == "Knife")
-            local minTpDelay = isKnife and 0.05 or ((autoAttack and 0.15) or 0.05)
+            local isKnife = (activeSlot == "Knife")
+            local minTpDelay = isKnife and 0 or ((autoAttack and 0.15) or 0.05)
             if tick() - tpStartTime < minTpDelay then return end
 
             if not canAttack then
