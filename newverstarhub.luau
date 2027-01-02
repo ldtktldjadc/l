@@ -78,10 +78,28 @@ do
 end
 
 local Starlight
-if type(isfile) == "function" and type(readfile) == "function" and isfile("StarlightCustom.lua") then
-    Starlight = loadstring(readfile("StarlightCustom.lua"))()
-else
-    Starlight = loadstring(game:HttpGet("https://raw.githubusercontent.com/ldtktldjadc/UI-Lib-of-Keitty-Hub-src-/refs/heads/main/main-ui.luau"))()
+do
+    local uiSrc = nil
+    local uiUrl = "https://raw.githubusercontent.com/ldtktldjadc/UI-Lib-of-Keitty-Hub-src-/refs/heads/main/main-ui.luau"
+    local cacheFile = "KeittyHub_UICache.luau"
+    if type(isfile) == "function" and type(readfile) == "function" and isfile("StarlightCustom.lua") then
+        local ok, s = _origPcall(readfile, "StarlightCustom.lua")
+        if ok and type(s) == "string" and #s > 0 then uiSrc = s end
+    end
+    if not uiSrc then
+        local ok, s = _origPcall(game.HttpGet, game, uiUrl)
+        if ok and type(s) == "string" and #s > 0 then
+            uiSrc = s
+            if type(writefile) == "function" then _origPcall(writefile, cacheFile, s) end
+        elseif type(isfile) == "function" and type(readfile) == "function" and isfile(cacheFile) then
+            local okC, sC = _origPcall(readfile, cacheFile)
+            if okC and type(sC) == "string" and #sC > 0 then uiSrc = sC end
+        end
+    end
+    assert(type(uiSrc) == "string" and #uiSrc > 0, "[KeittyHub] Failed to fetch UI library (HttpGet timed out / empty)")
+    local uiFn, uiErr = loadstring(uiSrc)
+    assert(type(uiFn) == "function", "[KeittyHub] UI compile error: " .. tostring(uiErr))
+    Starlight = uiFn()
 end
 
 -- ========== RIVALS CONTROLLERS & HELPERS ==========
@@ -402,54 +420,52 @@ local function getTarget()
 end
 
 pcall(function() RunService:UnbindFromRenderStep("AimLockLate") end)
-if CameraController and CameraController.Rotation then
-    RunService:BindToRenderStep("AimLockLate", Enum.RenderPriority.Last.Value, function()
-        if CameraController.IsFrozen or not AimLockSettings.Enabled then return end
-        local _now = os.clock()
-        if _now - (getgenv()._ALSL_alT or 0) >= 0.05 or not (getgenv()._ALSL_alTarget and getgenv()._ALSL_alTarget.Parent) then
-            getgenv()._ALSL_alT = _now
-            local t, f = getTarget()
-            getgenv()._ALSL_alTarget, getgenv()._ALSL_alFighter = t, f
-        end
-        local target, targetFighter = getgenv()._ALSL_alTarget, getgenv()._ALSL_alFighter
-        if not target then return end
+RunService:BindToRenderStep("AimLockLate", Enum.RenderPriority.Last.Value, function()
+    if not AimLockSettings.Enabled or not (CameraController and CameraController.Rotation) or CameraController.IsFrozen then return end
+    local _now = os.clock()
+    if _now - (getgenv()._ALSL_alT or 0) >= 0.05 or not (getgenv()._ALSL_alTarget and getgenv()._ALSL_alTarget.Parent) then
+        getgenv()._ALSL_alT = _now
+        local t, f = getTarget()
+        getgenv()._ALSL_alTarget, getgenv()._ALSL_alFighter = t, f
+    end
+    local target, targetFighter = getgenv()._ALSL_alTarget, getgenv()._ALSL_alFighter
+    if not target then return end
 
-        local camera = workspace.CurrentCamera
-        if not camera then return end
-        local targetPos = target.Position
-        if AimLockSettings.Prediction then
-            local mdl = targetFighter and targetFighter.Entity and targetFighter.Entity.Model
-            local root = mdl and mdl:FindFirstChild("HumanoidRootPart") or target
-            local vel = root.AssemblyLinearVelocity
-            local dx = math.max(AimLockSettings.PredX, 1)
-            local dy = math.max(AimLockSettings.PredY, 1)
-            targetPos = targetPos + Vector3.new(vel.X / dx, vel.Y / dy, vel.Z / dx)
-        end
+    local camera = workspace.CurrentCamera
+    if not camera then return end
+    local targetPos = target.Position
+    if AimLockSettings.Prediction then
+        local mdl = targetFighter and targetFighter.Entity and targetFighter.Entity.Model
+        local root = mdl and mdl:FindFirstChild("HumanoidRootPart") or target
+        local vel = root.AssemblyLinearVelocity
+        local dx = math.max(AimLockSettings.PredX, 1)
+        local dy = math.max(AimLockSettings.PredY, 1)
+        targetPos = targetPos + Vector3.new(vel.X / dx, vel.Y / dy, vel.Z / dx)
+    end
 
-        local camOrigin = camera.CFrame.Position
-        local offset = targetPos - camOrigin
-        if offset.Magnitude < 0.001 then return end
-        local dir = offset.Unit
-        local targetRot = Vector2.new(math.asin(math.clamp(dir.Y, -1, 1)), math.atan2(-dir.X, -dir.Z))
-        local current = CameraController.Rotation
-        local diffYaw = (targetRot.Y - current.Y + math.pi) % (2 * math.pi) - math.pi
-        local diffPitch = math.clamp(targetRot.X, -1.5690509975429023, 1.5690509975429023) - current.X
+    local camOrigin = camera.CFrame.Position
+    local offset = targetPos - camOrigin
+    if offset.Magnitude < 0.001 then return end
+    local dir = offset.Unit
+    local targetRot = Vector2.new(math.asin(math.clamp(dir.Y, -1, 1)), math.atan2(-dir.X, -dir.Z))
+    local current = CameraController.Rotation
+    local diffYaw = (targetRot.Y - current.Y + math.pi) % (2 * math.pi) - math.pi
+    local diffPitch = math.clamp(targetRot.X, -1.5690509975429023, 1.5690509975429023) - current.X
 
-        local stepYaw, stepPitch = diffYaw, diffPitch
-        if AimLockSettings.Smoothing then
-            local sens = math.clamp(AimLockSettings.Sensitivity, 0, 2)
-            stepYaw = diffYaw * math.clamp(sens / (1 + AimLockSettings.SmoothX), 0, 1)
-            stepPitch = diffPitch * math.clamp(sens / (1 + AimLockSettings.SmoothY), 0, 1)
-        end
+    local stepYaw, stepPitch = diffYaw, diffPitch
+    if AimLockSettings.Smoothing then
+        local sens = math.clamp(AimLockSettings.Sensitivity, 0, 2)
+        stepYaw = diffYaw * math.clamp(sens / (1 + AimLockSettings.SmoothX), 0, 1)
+        stepPitch = diffPitch * math.clamp(sens / (1 + AimLockSettings.SmoothY), 0, 1)
+    end
 
-        local newRot = Vector2.new(math.clamp(current.X + stepPitch, -1.5690509975429023, 1.5690509975429023), current.Y + stepYaw)
-        local oldCF = CFrame.Angles(0, current.Y, 0) * CFrame.Angles(current.X, 0, 0)
-        local newCF = CFrame.Angles(0, newRot.Y, 0) * CFrame.Angles(newRot.X, 0, 0)
-        local delta = newCF * oldCF:Inverse()
-        camera.CFrame = CFrame.new(camOrigin) * (delta * camera.CFrame.Rotation)
-        CameraController.Rotation = newRot
-    end)
-end
+    local newRot = Vector2.new(math.clamp(current.X + stepPitch, -1.5690509975429023, 1.5690509975429023), current.Y + stepYaw)
+    local oldCF = CFrame.Angles(0, current.Y, 0) * CFrame.Angles(current.X, 0, 0)
+    local newCF = CFrame.Angles(0, newRot.Y, 0) * CFrame.Angles(newRot.X, 0, 0)
+    local delta = newCF * oldCF:Inverse()
+    camera.CFrame = CFrame.new(camOrigin) * (delta * camera.CFrame.Rotation)
+    CameraController.Rotation = newRot
+end)
 
 -- ========== SILENT AIM ==========
 if type(getgenv()._KETY_NCChains) == "table" then
@@ -954,7 +970,6 @@ local MovementTab = CharSec:CreateTab({ Name = "Movement", Columns = 2 }, "Movem
 local MiscTab = MiscSec:CreateTab({ Name = "Misc", Columns = 2 }, "MiscTab")
 
 -- 1. AimLock
-task.wait()
 local AimTab = CombatSec:CreateTab({ Name = "AimLock", Columns = 2 }, "AimLockTab")
 local AimBox = AimTab:CreateGroupbox({ Name = "AimLock", Column = 1 }, "AL_Main")
 local abToggle = AimBox:CreateToggle({ Name = "Enabled", CurrentValue = false, Style = 2, Callback = function(v)
@@ -1452,7 +1467,6 @@ do
     getgenv()._RageAttackHeld = false
     local origFallenHeight = workspace.FallenPartsDestroyHeight
 
-    task.wait()
     local RageTab = CombatSec:CreateTab({ Name = "RageBot", Columns = 2 }, "RageBotTab")
     local RbLeft = RageTab:CreateGroupbox({ Name = "RageBot", Column = 1 }, "RB_Main")
     local RbRight = RageTab:CreateGroupbox({ Name = "Offsets & AntiHit", Column = 2 }, "RB_Off")
@@ -3624,7 +3638,6 @@ local function _syncEspMaster()
     _updateEspPreview()
 end
 
-task.wait()
 local EspTab = VisSec:CreateTab({ Name = "ESP", Columns = 2 }, "EspTab")
 _espTabPage = EspTab and EspTab.Instances and EspTab.Instances.Page
 if _espTabPage then
@@ -4089,7 +4102,6 @@ do
     end
 
     -- UI Construction with automatic conditional visibility
-    task.wait()
     local ChTab = VisSec:CreateTab({ Name = "Crosshair", Columns = 2 }, "CrosshairTab")
     local ChLeft = ChTab:CreateGroupbox({ Name = "Crosshair", Column = 1 }, "VIS_CH_Main")
     local ChRight = ChTab:CreateGroupbox({ Name = "Animation & Effects", Column = 2 }, "VIS_CH_Anim")
@@ -4251,27 +4263,37 @@ do
     end
 
     local _graySkyAsset = nil
+    local _graySkyFetching = false
+    local enforceSkyAndEnv
     local function getGraySkyAsset()
         if _graySkyAsset then return _graySkyAsset end
         local url = "https://files.catbox.moe/94xndz.png"
         local fname = "KeittyHub_GraySky.png"
         local gca = getcustomasset or getsynasset
-        if type(gca) == "function" and type(writefile) == "function" then
-            if not (type(isfile) == "function" and isfile(fname)) then
-                local ok, data = pcall(game.HttpGet, game, url)
-                if ok and type(data) == "string" and #data > 0 then
-                    pcall(writefile, fname, data)
-                end
-            end
-            if type(isfile) == "function" and isfile(fname) then
-                local ok2, asset = pcall(gca, fname)
-                if ok2 and type(asset) == "string" and asset ~= "" then
-                    _graySkyAsset = asset
-                    return asset
-                end
+        if type(gca) == "function" and type(isfile) == "function" and isfile(fname) then
+            local ok2, asset = _origPcall(gca, fname)
+            if ok2 and type(asset) == "string" and asset ~= "" then
+                _graySkyAsset = asset
+                return asset
             end
         end
-        return url
+        -- Never block main/Heartbeat thread with synchronous HttpGet; fetch once asynchronously
+        _graySkyAsset = "rbxassetid://155657655"
+        if not _graySkyFetching and type(gca) == "function" and type(writefile) == "function" then
+            _graySkyFetching = true
+            task.spawn(function()
+                local ok, data = _origPcall(game.HttpGet, game, url)
+                if ok and type(data) == "string" and #data > 0 then
+                    _origPcall(writefile, fname, data)
+                    local ok2, asset = _origPcall(gca, fname)
+                    if ok2 and type(asset) == "string" and asset ~= "" then
+                        _graySkyAsset = asset
+                        if enforceSkyAndEnv then _origPcall(enforceSkyAndEnv) end
+                    end
+                end
+            end)
+        end
+        return _graySkyAsset
     end
 
     local SKY_PRESETS = {
@@ -4309,7 +4331,7 @@ do
     local hiddenSkyObjs = {}
     local cloudsDisabledByUs = false
 
-    local function enforceSkyAndEnv()
+    enforceSkyAndEnv = function()
         if skyOn then
             local faces
             if skyChoice == "Custom" then
@@ -4590,7 +4612,6 @@ do
         if snowPart and snowPart.Parent then pcall(function() snowPart:Destroy() end) end
     end
 
-    task.wait()
     local WorldTab = VisSec:CreateTab({ Name = "World", Columns = 2 }, "WorldTab")
     local WLeft = WorldTab:CreateGroupbox({ Name = "Lighting Control", Column = 1 }, "VIS_WorldLight")
     local ResBox = WorldTab:CreateGroupbox({ Name = "Resolution", Column = 1 }, "VIS_Res")
@@ -4731,7 +4752,6 @@ do
 end
 
 -- 5. ViewModel (placeholder + Unlock All)
-task.wait()
 local ViewModelTab = VisSec:CreateTab({ Name = "ViewModel", Columns = 2 }, "ViewModelTab")
 local VmBox = ViewModelTab:CreateGroupbox({ Name = "ViewModel", Column = 1 }, "VIS_VM")
 VmBox:CreateParagraph({ Name = "ViewModel", Content = "Coming soon." }, "VM_Placeholder")
@@ -6428,7 +6448,6 @@ do
 end
 
 -- ==================== SETTINGS ====================
-task.wait()
 local SetTab = SetSec:CreateTab({ Name = "Settings", Columns = 2 }, "SettingTab")
 
 local MenuBox = SetTab:CreateGroupbox({ Name = "Menu", Column = 1 }, "SET_Menu")
