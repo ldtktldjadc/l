@@ -6185,6 +6185,134 @@ do
     end)
 end
 
+-- HitSoundChanger (Misc Column 1, NewModpack ClientViewModel method)
+local _hsCleanup = nil
+do
+    local SoundService = game:GetService("SoundService")
+    local HS_PRESETS = {
+        ["Skeet"]         = "rbxassetid://4817809188",
+        ["Skeet Alt"]     = "rbxassetid://135241348240219",
+        ["Neverlose"]     = "rbxassetid://8679627751",
+        ["Sparkle"]       = "rbxassetid://9114223175",
+        ["Rust"]          = "rbxassetid://4764109000",
+        ["Fatality"]      = "rbxassetid://6534947869",
+        ["Osu"]           = "rbxassetid://7144958286",
+        ["Valorant"]      = "rbxassetid://8598765102",
+        ["CSGO"]          = "rbxassetid://5764885315",
+        ["Hitmarker"]     = "rbxassetid://133749572213659",
+        ["Minecraft Bow"] = "rbxassetid://3442683707",
+        ["Bonk"]          = "rbxassetid://5766898159",
+        ["Windows XP"]    = "rbxassetid://17148249625",
+    }
+    local HS_LIST = {
+        "Skeet", "Skeet Alt", "Neverlose", "Sparkle", "Rust", "Fatality",
+        "Osu", "Valorant", "CSGO", "Hitmarker", "Minecraft Bow", "Bonk", "Windows XP", "Custom",
+    }
+
+    local hsEnabled = false
+    local hsPreset = "Skeet"
+    local hsCustomId = "4764109000"
+    local hsVolume = 1
+    local hsPitch = 1
+    local hsConn = nil
+
+    local function getCurrentHitSoundId()
+        if hsPreset == "Custom" then
+            local id = string.match(tostring(hsCustomId or ""), "%d+")
+            return id and ("rbxassetid://" .. id) or "rbxassetid://4764109000"
+        end
+        return HS_PRESETS[hsPreset] or "rbxassetid://4817809188"
+    end
+
+    local function updateHitSoundChanger()
+        if hsEnabled then
+            if not hsConn then
+                pcall(function()
+                    local cvm = lp.PlayerScripts.Modules.ClientReplicatedClasses.ClientFighter.ClientItem.ClientViewModel
+                    hsConn = cvm.ChildAdded:Connect(function(v)
+                        if hsEnabled and v:IsA("Sound") and v.SoundId ~= "rbxassetid://16537449730" then
+                            v.SoundId = getCurrentHitSoundId()
+                            v.PlaybackSpeed = hsPitch
+                            v.Volume = hsVolume
+                        end
+                    end)
+                end)
+            end
+        else
+            if hsConn then
+                pcall(function() hsConn:Disconnect() end)
+                hsConn = nil
+            end
+        end
+    end
+
+    _hsCleanup = function()
+        hsEnabled = false
+        if hsConn then pcall(function() hsConn:Disconnect() end); hsConn = nil end
+    end
+
+    local HsBox = MiscTab:CreateGroupbox({ Name = "HitSound Changer", Column = 1 }, "MISC_HitSound")
+    local hsDeps = {}
+    local function addHsDep(obj, condFn)
+        if obj and obj.Instance then hsDeps[#hsDeps + 1] = { inst = obj.Instance, cond = condFn } end
+        return obj
+    end
+    local function syncHsDeps()
+        local touched = {}
+        for _, d in ipairs(hsDeps) do
+            if d.inst and d.inst.Parent then
+                d.inst.Visible = not not d.cond()
+                touched[d.inst.Parent] = true
+            end
+        end
+        task.defer(function()
+            for body in pairs(touched) do
+                local gb = body and body.Parent
+                local bl = body and body:FindFirstChildOfClass("UIListLayout")
+                if body and gb and bl then
+                    local h = math.floor(bl.AbsoluteContentSize.Y)
+                    body.Size = UDim2.new(1, -20, 0, h)
+                    gb.Size = UDim2.new(1, -2, 0, h + 42)
+                end
+            end
+        end)
+    end
+
+    HsBox:CreateCheckbox({ Name = "HitSoundChanger", CurrentValue = false, Callback = function(v)
+        hsEnabled = v
+        updateHitSoundChanger()
+        syncHsDeps()
+    end }, "HS_Enabled")
+
+    local hsLbl = addHsDep(HsBox:CreateLabel({ Name = "Sound Preset" }, "HS_PresetLbl"), function() return hsEnabled end)
+    hsLbl:AddDropdown({ Options = HS_LIST, CurrentOption = { "Skeet" }, Callback = function(opt)
+        hsPreset = (type(opt) == "table" and opt[1]) or opt or "Skeet"
+        syncHsDeps()
+    end }, "HS_Preset")
+
+    addHsDep(HsBox:CreateInput({ Name = "Custom Sound ID", CurrentValue = "4764109000", PlaceholderText = "Enter Sound ID", Callback = function(v)
+        hsCustomId = tostring(v or "")
+    end }, "HS_CustomId"), function() return hsEnabled and hsPreset == "Custom" end)
+
+    addHsDep(HsBox:CreateSlider({ Name = "Volume", Range = { 0.1, 5 }, Increment = 0.1, CurrentValue = 1, Callback = function(v) hsVolume = v end }, "HS_Vol"), function() return hsEnabled end)
+    addHsDep(HsBox:CreateSlider({ Name = "Pitch", Range = { 0.5, 2 }, Increment = 0.05, CurrentValue = 1, Callback = function(v) hsPitch = v end }, "HS_Pitch"), function() return hsEnabled end)
+
+    addHsDep(HsBox:CreateButton({ Name = "Test Sound", Style = 2, Callback = function()
+        pcall(function()
+            local s = Instance.new("Sound")
+            s.SoundId = getCurrentHitSoundId()
+            s.Volume = hsVolume
+            s.PlaybackSpeed = hsPitch
+            s.Parent = SoundService
+            s:Play()
+            task.delay(3, function() if s and s.Parent then s:Destroy() end end)
+        end)
+    end }, "HS_Test"), function() return hsEnabled end)
+
+    syncHsDeps()
+    _postLoadHooks[#_postLoadHooks + 1] = syncHsDeps
+end
+
 -- ==================== SETTINGS ====================
 local SetTab = SetSec:CreateTab({ Name = "Settings", Columns = 2 }, "SettingTab")
 
@@ -6416,6 +6544,7 @@ getgenv()._KeittyHubSL_Cleanup = function()
     if _rbCleanup then pcall(_rbCleanup) end
     if _chCleanup then pcall(_chCleanup) end
     if _worldCleanup then pcall(_worldCleanup) end
+    if _hsCleanup then pcall(_hsCleanup) end
     if _uaCleanup then pcall(_uaCleanup) end
     if espSettings then espSettings.MasterEnabled = false end
     if teamEspSettings then teamEspSettings.Enabled = false end
