@@ -1,15 +1,6 @@
 -- KeittyHub_Starlight.lua
 if not game:IsLoaded() then game.Loaded:Wait() end
 
-local _origPcall = pcall
-local function pcall(fn, ...)
-    local res = table.pack(_origPcall(fn, ...))
-    if not res[1] then
-        warn("[KeittyHub_Starlight]", res[2])
-    end
-    return table.unpack(res, 1, res.n)
-end
-
 local _fixId = function() end
 local require = require
 do
@@ -81,7 +72,7 @@ local Starlight
 if type(isfile) == "function" and type(readfile) == "function" and isfile("StarlightCustom.lua") then
     Starlight = loadstring(readfile("StarlightCustom.lua"))()
 else
-    Starlight = loadstring(game:HttpGet("https://raw.githubusercontent.com/ldtktldjadc/UI-Lib-of-Keitty-Hub-src-/refs/heads/main/main-ui.luau"))()
+    Starlight = loadstring(game:HttpGet("https://raw.githubusercontent.com/ldtktldjadc/UI-Lib-of-Keitty-Hub-src-/refs/heads/main/main-ui.luau?t=" .. tostring(os.time())))()
 end
 
 -- ========== RIVALS CONTROLLERS & HELPERS ==========
@@ -91,7 +82,9 @@ local SpectateController = nil
 
 task.spawn(function()
     pcall(function()
-        local ctrl = lp:WaitForChild("PlayerScripts", 5):WaitForChild("Controllers", 5)
+        local ps = lp:FindFirstChildOfClass("PlayerScripts") or lp:WaitForChild("PlayerScripts", 5)
+        local ctrl = ps and (ps:FindFirstChild("Controllers") or ps:WaitForChild("Controllers", 5))
+        if not ctrl then return end
         local fc = ctrl:FindFirstChild("FighterController")
         if fc then FighterController = require(fc) end
         local cc = ctrl:FindFirstChild("CameraController")
@@ -1239,7 +1232,8 @@ do
         end
     end)
 
-    RunService.RenderStepped:Connect(function()
+    if getgenv()._KETY_InstantScopeConn then pcall(function() getgenv()._KETY_InstantScopeConn:Disconnect() end) end
+    getgenv()._KETY_InstantScopeConn = RunService.RenderStepped:Connect(function()
         if getgenv().RageSettings and getgenv().RageSettings.Enabled and getgenv().RageSettings.InstantScope then
             if not CameraController then
                 local ps = lp:FindFirstChild("PlayerScripts")
@@ -1528,7 +1522,13 @@ do
         getgenv().Config.WeaponSlot = v; getgenv().RageBotConfig.WeaponSlot = v
         if v ~= "EquippedSlot" then
             pcall(function()
-                local fc = FighterController or require(lp.PlayerScripts:WaitForChild("Controllers"):WaitForChild("FighterController"))
+                local fc = FighterController
+                if not fc then
+                    local ps = lp:FindFirstChildOfClass("PlayerScripts") or lp:FindFirstChild("PlayerScripts")
+                    local ctrl = ps and ps:FindFirstChild("Controllers")
+                    local fcMod = ctrl and ctrl:FindFirstChild("FighterController")
+                    if fcMod then fc = require(fcMod) end
+                end
                 local lf = fc and fc.LocalFighter
                 if lf then
                     local slots = { Primary = 1, Secondary = 2, Melee = 3, Knife = 3 }
@@ -1705,6 +1705,11 @@ do
             return slots[getgenv().Config.WeaponSlot] or 3
         end
 
+        local _prevRbCleanup = _rbCleanup
+        _rbCleanup = function()
+            if _rbHbConn then pcall(function() _rbHbConn:Disconnect() end) end
+            if _prevRbCleanup then pcall(_prevRbCleanup) end
+        end
         local camRemote = nil
         task.spawn(function()
             pcall(function()
@@ -2066,7 +2071,7 @@ do
             return cf
         end
 
-        runS.Heartbeat:Connect(function()
+        local _rbHbConn = runS.Heartbeat:Connect(function()
             if not getgenv().Config.Enabled then
                 if kiciaActive then
                     kiciaReset(lplr.Character and lplr.Character:FindFirstChild("HumanoidRootPart"))
@@ -3707,7 +3712,7 @@ tTrChk:AddColorPicker({ Name = "Team Tracer Color", CurrentValue = Color3.fromRG
 -- Resolution state (UI placed in Visuals -> World tab)
 local resEnabled = false
 local resRatio = 0.75
-RunService.RenderStepped:Connect(function()
+local _resConn = RunService.RenderStepped:Connect(function()
     if not resEnabled then return end
     local cam = workspace.CurrentCamera
     if not cam then return end
@@ -6672,6 +6677,8 @@ getgenv()._KeittyHubSL_Cleanup = function()
     pcall(function() RunService:UnbindFromRenderStep("AimLockLate") end)
     if saConn then saConn:Disconnect() end
     if fovConn then fovConn:Disconnect() end
+    if getgenv()._KETY_InstantScopeConn then pcall(function() getgenv()._KETY_InstantScopeConn:Disconnect() end) end
+    if _resConn then pcall(function() _resConn:Disconnect() end) end
     if fovGui then fovGui:Destroy() end
     if Starlight and Starlight.Destroy then Starlight:Destroy() end
 end
