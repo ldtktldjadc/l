@@ -3203,21 +3203,13 @@ do
         pv.Parent = pvWrap
 
         local pvCorner = Instance.new("UICorner")
-        pvCorner.CornerRadius = UDim.new(0, 12)
+        pvCorner.CornerRadius = UDim.new(0, 11)
         pvCorner.Parent = pv
         local pvStroke = Instance.new("UIStroke")
-        pvStroke.Color = Color3.new(1, 1, 1)
-        pvStroke.Transparency = 0.58
+        pvStroke.Color = Color3.fromRGB(64, 70, 84)
+        pvStroke.Transparency = 0.48
         pvStroke.Thickness = 1
         pvStroke.Parent = pv
-        local pvStrokeGrad = Instance.new("UIGradient")
-        pvStrokeGrad.Rotation = 45
-        pvStrokeGrad.Color = ColorSequence.new({
-            ColorSequenceKeypoint.new(0, Color3.fromRGB(241, 212, 251)),
-            ColorSequenceKeypoint.new(0.5, Color3.fromRGB(187, 192, 225)),
-            ColorSequenceKeypoint.new(1, Color3.fromRGB(195, 227, 242)),
-        })
-        pvStrokeGrad.Parent = pvStroke
 
         local function syncPreviewPos()
             if not (pvWrap and pvWrap.Parent and mainHost and mainHost.Parent) then return end
