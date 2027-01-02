@@ -6193,7 +6193,7 @@ do
         ["Skeet"]         = "rbxassetid://4817809188",
         ["Skeet Alt"]     = "rbxassetid://135241348240219",
         ["Neverlose"]     = "rbxassetid://8679627751",
-        ["Sparkle"]       = "rbxassetid://9114223175",
+        ["Sparkle"]       = "rbxassetid://110241936966089",
         ["Rust"]          = "rbxassetid://4764109000",
         ["Fatality"]      = "rbxassetid://6534947869",
         ["Osu"]           = "rbxassetid://7144958286",
