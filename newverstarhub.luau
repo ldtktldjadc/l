@@ -6224,30 +6224,72 @@ do
         return HS_PRESETS[hsPreset] or "rbxassetid://4817809188"
     end
 
+    local Debris = game:GetService("Debris")
+    local hsCVM = nil
+    local hsOrigPlay = nil
+    local hsHooked = false
+
+    local function installHitSoundHook()
+        if hsHooked then return end
+        pcall(function()
+            local cvmMod = nil
+            local ps = lp:FindFirstChild("PlayerScripts")
+            if ps then
+                local mods = ps:FindFirstChild("Modules")
+                local crc = mods and mods:FindFirstChild("ClientReplicatedClasses")
+                local cf = crc and crc:FindFirstChild("ClientFighter")
+                local ci = cf and cf:FindFirstChild("ClientItem")
+                cvmMod = ci and ci:FindFirstChild("ClientViewModel")
+                if not cvmMod then
+                    for _, v in ipairs(ps:GetDescendants()) do
+                        if v:IsA("ModuleScript") and (v.Name == "ClientViewModel" or v.Name == "ModuleScript_ClientViewModel") then
+                            cvmMod = v; break
+                        end
+                    end
+                end
+            end
+            if cvmMod then
+                hsCVM = require(cvmMod)
+                if type(hsCVM) == "table" and type(hsCVM.PlayHitmarkerSound) == "function" then
+                    if not getgenv()._KETY_OrigHitmarkerSound then
+                        getgenv()._KETY_OrigHitmarkerSound = hsCVM.PlayHitmarkerSound
+                    end
+                    hsOrigPlay = getgenv()._KETY_OrigHitmarkerSound
+                    hsCVM.PlayHitmarkerSound = function(self, isHead, volumeMult, ...)
+                        if hsEnabled then
+                            local id = getCurrentHitSoundId()
+                            if id and id ~= "" then
+                                local s = Instance.new("Sound")
+                                s.SoundId = id
+                                s.Volume = hsVolume
+                                s.PlaybackSpeed = hsPitch
+                                s.Parent = SoundService
+                                s:Play()
+                                Debris:AddItem(s, 2.5)
+                                return
+                            end
+                        end
+                        if hsOrigPlay then
+                            return hsOrigPlay(self, isHead, volumeMult, ...)
+                        end
+                    end
+                    hsHooked = true
+                end
+            end
+        end)
+    end
+
     local function updateHitSoundChanger()
         if hsEnabled then
-            if not hsConn then
-                pcall(function()
-                    local cvm = lp.PlayerScripts.Modules.ClientReplicatedClasses.ClientFighter.ClientItem.ClientViewModel
-                    hsConn = cvm.ChildAdded:Connect(function(v)
-                        if hsEnabled and v:IsA("Sound") and v.SoundId ~= "rbxassetid://16537449730" then
-                            v.SoundId = getCurrentHitSoundId()
-                            v.PlaybackSpeed = hsPitch
-                            v.Volume = hsVolume
-                        end
-                    end)
-                end)
-            end
-        else
-            if hsConn then
-                pcall(function() hsConn:Disconnect() end)
-                hsConn = nil
-            end
+            installHitSoundHook()
         end
     end
 
     _hsCleanup = function()
         hsEnabled = false
+        if hsCVM and hsOrigPlay then
+            pcall(function() hsCVM.PlayHitmarkerSound = hsOrigPlay end)
+        end
         if hsConn then pcall(function() hsConn:Disconnect() end); hsConn = nil end
     end
 
