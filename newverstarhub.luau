@@ -4180,10 +4180,34 @@ do
         return { Bk = id, Dn = id, Ft = id, Lf = id, Rt = id, Up = id }
     end
 
+    local _graySkyAsset = nil
+    local function getGraySkyAsset()
+        if _graySkyAsset then return _graySkyAsset end
+        local url = "https://files.catbox.moe/94xndz.png"
+        local fname = "KeittyHub_GraySky.png"
+        local gca = getcustomasset or getsynasset
+        if type(gca) == "function" and type(writefile) == "function" then
+            if not (type(isfile) == "function" and isfile(fname)) then
+                local ok, data = pcall(game.HttpGet, game, url)
+                if ok and type(data) == "string" and #data > 0 then
+                    pcall(writefile, fname, data)
+                end
+            end
+            if type(isfile) == "function" and isfile(fname) then
+                local ok2, asset = pcall(gca, fname)
+                if ok2 and type(asset) == "string" and asset ~= "" then
+                    _graySkyAsset = asset
+                    return asset
+                end
+            end
+        end
+        return url
+    end
+
     local SKY_PRESETS = {
         ["Default"] = mkFaces("rbxassetid://6444884337","rbxassetid://6444884785","rbxassetid://6444884337","rbxassetid://6444884337","rbxassetid://6444884337","rbxassetid://6412503613"),
         ["Classic Roblox"] = mkFaces("rbxasset://textures/sky/sky512_bk.tex","rbxasset://textures/sky/sky512_dn.tex","rbxasset://textures/sky/sky512_ft.tex","rbxasset://textures/sky/sky512_lf.tex","rbxasset://textures/sky/sky512_rt.tex","rbxasset://textures/sky/sky512_up.tex"),
-        ["GraySky"] = mkFaces("rbxassetid://7123754562","rbxassetid://7123756028","rbxassetid://7123757422","rbxassetid://7123758897","rbxassetid://7123760563","rbxassetid://7123762364"),
+        ["GraySky"] = sameFace("https://files.catbox.moe/94xndz.png"),
         ["Deep Space"] = mkFaces("rbxassetid://159248188","rbxassetid://159248183","rbxassetid://159248187","rbxassetid://159248173","rbxassetid://159248192","rbxassetid://159248176"),
         ["Space"] = mkFaces("rbxassetid://149397692","rbxassetid://149397686","rbxassetid://149397697","rbxassetid://149397684","rbxassetid://149397688","rbxassetid://149397702"),
         ["Vaporwave"] = mkFaces("rbxassetid://1417494030","rbxassetid://1417494146","rbxassetid://1417494253","rbxassetid://1417494402","rbxassetid://1417494499","rbxassetid://1417494643"),
@@ -4217,7 +4241,14 @@ do
 
     local function enforceSkyAndEnv()
         if skyOn then
-            local faces = (skyChoice == "Custom") and sameFace(normSkyId(skyCustomId)) or (SKY_PRESETS[skyChoice] or SKY_PRESETS["Default"])
+            local faces
+            if skyChoice == "Custom" then
+                faces = sameFace(normSkyId(skyCustomId))
+            elseif skyChoice == "GraySky" then
+                faces = sameFace(getGraySkyAsset())
+            else
+                faces = SKY_PRESETS[skyChoice] or SKY_PRESETS["Default"]
+            end
 
             for _, c in ipairs(Lighting:GetChildren()) do
                 if c:IsA("Sky") and c ~= mySky then
