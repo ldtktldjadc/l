@@ -3246,33 +3246,20 @@ do
         pvWrap.Parent = guiHost or mainHost
         _espPreviewFrame = pvWrap
 
-        -- 3-layer HISHADOW for ESP Preview
-        local pvShadowCol = Color3.fromRGB(19, 21, 24)
-        for _, scfg in ipairs({
-            { n = "antumbraShadow", img = "rbxassetid://5587865193", tr = 0.94, sc = Rect.new(80, 78, 189, 318), pos = UDim2.new(0.50046, 0, 0.5, 0), sz = UDim2.new(1.0539, 0, 1.34, 0) },
-            { n = "penumbraShadow", img = "rbxassetid://8992230677", tr = 0.55, sc = Rect.new(99, 99, 99, 99), pos = UDim2.new(0.50154, 0, 0.4875, 0), sz = UDim2.new(1.175, 0, 1.27, 0) },
-            { n = "umbraShadow", img = "rbxassetid://76200300325831", tr = 0, sc = Rect.new(46, 43, 351, 355), pos = UDim2.new(0.49946, 0, 0.5, 0), sz = UDim2.new(1.0269, 48, 1.0429, 48) },
-        }) do
-            local sh = Instance.new("ImageLabel")
-            sh.Name = scfg.n
-            sh.BackgroundTransparency = 1
-            sh.BorderSizePixel = 0
-            sh.AnchorPoint = Vector2.new(0.5, 0.5)
-            sh.Position = scfg.pos
-            sh.Size = scfg.sz
-            sh.Image = scfg.img
-            sh.ImageColor3 = pvShadowCol
-            sh.ImageTransparency = scfg.tr
-            sh.ScaleType = Enum.ScaleType.Slice
-            sh.SliceCenter = scfg.sc
-            sh.ZIndex = 64
-            sh.Parent = pvWrap
-        end
-
         local pv = Instance.new("Frame")
         pv.Name = "ESP_PreviewPanel"
         pv.BackgroundColor3 = Color3.fromRGB(23, 25, 29)
         pv.BorderSizePixel = 0
+        pcall(function()
+            local pvSh = Instance.new("UIShadow")
+            pvSh.Name = "UIShadow"
+            pvSh.Color = Color3.fromRGB(0, 0, 0)
+            pvSh.Transparency = 0.4
+            pvSh.BlurRadius = UDim.new(0, 22)
+            pvSh.Offset = UDim2.new(0, 0, 0, 6)
+            pcall(function() pvSh.ShowBehindParent = false end)
+            pvSh.Parent = pv
+        end)
         pv.Size = UDim2.fromScale(1, 1)
         pv.ClipsDescendants = true
         pv.ZIndex = 65
